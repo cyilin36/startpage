@@ -1,0 +1,82 @@
+/**
+ * 插件协议：受控上下文与生命周期接口。
+ *
+ * 插件只能通过本文件声明的接口与核心交互，不得直接操作其他插件的
+ * DOM、状态或数据；跨插件数据流转只能走 `bus` 与 `data` 契约。
+ */
+import type {
+  NavData,
+  NavWriteResult,
+  PluginConfig,
+  PluginManifest,
+  Rect,
+  SettingsPanelId,
+  ThemeName,
+} from './types';
+
+/** 跨插件事件总线。核心在插件卸载时自动清理其订阅。 */
+export interface EventBus {
+  on<T = unknown>(event: string, listener: (payload: T) => void): () => void;
+  emit(event: string, payload?: unknown): void;
+}
+
+/** `data.nav` 受控读写接口。 */
+export interface NavDataAccess {
+  /** 读取当前导航数据。始终可读，不依赖写权。 */
+  read(): NavData;
+  /** 写入导航数据。仅当前写权持有者可用，其余插件写入被拒绝。 */
+  write(next: NavData): Promise<NavWriteResult>;
+  /** 当前插件是否持有写权。 */
+  canWrite(): boolean;
+  /** 当前写权持有者插件 ID。 */
+  getWriteLockHolder(): string | null;
+  /** 导航数据变更订阅。 */
+  onChange(listener: () => void): () => void;
+}
+
+export interface ThemeAccess {
+  get(): ThemeName;
+  onChange(listener: (theme: ThemeName) => void): () => void;
+}
+
+/** 核心提供给插件的受控上下文。每次生命周期调用都会传入。 */
+export interface PluginContext {
+  readonly pluginId: string;
+  readonly manifest: PluginManifest;
+  /** 当前列表序号，越小越靠前。 */
+  readonly order: number;
+  /** 插件私有配置的只读快照。 */
+  readonly config: Readonly<PluginConfig>;
+  /** 合并写入插件私有配置；变更后触发 `update`。 */
+  setConfig(patch: PluginConfig): Promise<void>;
+  readonly data: {
+    readonly nav: NavDataAccess;
+  };
+  readonly bus: EventBus;
+  /**
+   * 上报动态工作区域。核心做基础视口校验与节流，仅用于展示与调试，
+   * 不参与静态冲突检测。传 null 表示清除。
+   */
+  reportWorkArea(rect: Rect | null): void;
+  readonly theme: ThemeAccess;
+  /** 请求打开系统层设置面板。 */
+  openSettings(panel?: SettingsPanelId): void;
+  /** 轻量提示。 */
+  toast(message: string, tone?: 'info' | 'warn' | 'error'): void;
+  /** 注册清理函数，插件卸载时由核心统一执行。 */
+  onCleanup(fn: () => void): void;
+  /** 主动报告致命错误，核心将插件降级为错误占位卡片。 */
+  fail(error: unknown): void;
+  log(...args: unknown[]): void;
+}
+
+/** 插件模块默认导出结构。 */
+export interface PluginModule {
+  manifest: PluginManifest;
+  mount(container: HTMLElement, ctx: PluginContext): void | Promise<void>;
+  update?(ctx: PluginContext): void | Promise<void>;
+  unmount?(): void | Promise<void>;
+}
+
+/** 插件卸载原因，便于插件区分重载与移除。 */
+export type PluginUnmountReason = 'disable' | 'uninstall' | 'reload' | 'shutdown' | 'error';

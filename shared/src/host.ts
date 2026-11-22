@@ -1,0 +1,64 @@
+/**
+ * 宿主对外门面：系统层界面与插件管理所需能力的唯一入口。
+ * 由核心运行时实现，系统层界面只依赖本接口。
+ */
+import type {
+  AuthState,
+  GlobalConfigPackage,
+  HostState,
+  ImportMode,
+  ImportResult,
+  InstallResult,
+  NavData,
+  PluginConfig,
+  SettingsPanelId,
+  SnapshotKind,
+  SnapshotMeta,
+} from './types';
+
+export interface StartpageHost {
+  /** 当前宿主状态快照。 */
+  getState(): HostState;
+  /** 订阅宿主状态变更，返回取消订阅函数。 */
+  subscribe(listener: (state: HostState) => void): () => void;
+
+  /** 按给定 ID 顺序重排插件列表。 */
+  setOrder(ids: string[]): Promise<void>;
+  /** 上移 / 下移一位。delta 为 +1 表示更靠后（层级更高）。 */
+  move(pluginId: string, delta: -1 | 1): Promise<void>;
+  setEnabled(pluginId: string, enabled: boolean): Promise<void>;
+  /** 卸载并重新装载单个插件。 */
+  reload(pluginId: string): Promise<void>;
+  /**
+   * 安装插件。source 为 `builtin:<id>` 表示添加内置插件库中的插件，
+   * 为同源相对路径或远程 URL 时由服务端镜像后装载。
+   */
+  install(source: string, options?: { enabled?: boolean }): Promise<InstallResult>;
+  uninstall(pluginId: string): Promise<void>;
+
+  getPluginConfig(pluginId: string): PluginConfig;
+  setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void>;
+
+  /** 当前导航数据（只读快照）。 */
+  getNav(): NavData;
+  /** 以写权持有者身份写入导航数据（系统层强制写入，用于恢复快照等场景）。 */
+  writeNav(nav: NavData, reason?: string): Promise<{ ok: boolean; error?: string }>;
+
+  listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]>;
+  restoreSnapshot(id: string): Promise<{ ok: boolean; error?: string }>;
+  exportConfig(): Promise<GlobalConfigPackage>;
+  importConfig(pkg: unknown, mode: ImportMode): Promise<ImportResult>;
+  /** 一键恢复默认主界面配置（仅保留默认插件与默认导航数据）。 */
+  resetToDefault(): Promise<void>;
+
+  isSafeMode(): boolean;
+  /** 安全模式：仅加载系统层与内置主界面插件，并持久化标记。 */
+  setSafeMode(enabled: boolean): Promise<void>;
+
+  openSettings(panel?: SettingsPanelId): void;
+  closeSettings(): void;
+
+  login(password: string): Promise<{ ok: boolean; error?: string }>;
+  logout(): Promise<void>;
+  refreshAuth(): Promise<AuthState>;
+}

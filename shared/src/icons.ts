@@ -1,0 +1,116 @@
+/**
+ * 图标字符串解析与降级规则。
+ *
+ * `icon` 在核心层仅作为普通字符串透传存储；展示插件按本模块规则解析。
+ * 无法识别或加载失败时必须平滑降级为文字占位，不得报错或破图。
+ */
+
+/** 已知的第三方图标协议。 */
+export const ICON_PROTOCOLS = ['selfhst', 'iconify', 'lucide', 'simpleicons', 'mdi'] as const;
+export type IconProtocol = (typeof ICON_PROTOCOLS)[number];
+
+export type IconDescriptor =
+  | { kind: 'empty' }
+  | { kind: 'image'; src: string; remote: boolean }
+  | { kind: 'text'; text: string };
+
+const PROTOCOL_PATTERN = /^([a-z][a-z0-9+.-]*):(.+)$/i;
+
+/** 协议图标对应的远程地址；无法生成时返回 null。 */
+export function protocolIconUrl(protocol: string, value: string): string | null {
+  const raw = value.trim();
+  if (!raw) return null;
+  switch (protocol) {
+    case 'selfhst': {
+      const slug = raw.replace(/^\/+/, '');
+      if (!/^[a-z0-9._/-]+$/i.test(slug)) return null;
+      return `https://cdn.jsdelivr.net/gh/selfhst/icons@main/png/${slug.toLowerCase()}.png`;
+    }
+    case 'iconify': {
+      const parts = raw.split(':').filter(Boolean);
+      if (parts.length < 2) return null;
+      const [prefix, name, color] = parts;
+      if (!/^[a-z0-9-]+$/i.test(prefix) || !/^[a-z0-9-]+$/i.test(name)) return null;
+      const query = color && /^[a-z0-9#%]+$/i.test(color) ? `?color=${encodeURIComponent(color)}` : '';
+      return `https://api.iconify.design/${prefix}/${name}.svg${query}`;
+    }
+    case 'mdi': {
+      const name = raw.split(':').pop() ?? '';
+      if (!/^[a-z0-9-]+$/i.test(name)) return null;
+      return `https://api.iconify.design/mdi/${name}.svg`;
+    }
+    case 'lucide': {
+      const name = raw.split(':').pop() ?? '';
+      if (!/^[a-z0-9-]+$/i.test(name)) return null;
+      return `https://cdn.jsdelivr.net/npm/lucide-static@latest/icons/${name}.svg`;
+    }
+    case 'simpleicons': {
+      const name = raw.split(':').pop() ?? '';
+      if (!/^[a-z0-9-]+$/i.test(name)) return null;
+      return `https://cdn.simpleicons.org/${name}`;
+    }
+    default:
+      return null;
+  }
+}
+
+/** 解析图标字符串，不做网络请求。 */
+export function parseIcon(icon: string | undefined | null): IconDescriptor {
+  const value = (icon ?? '').trim();
+  if (!value) return { kind: 'empty' };
+  if (/^data:image\//i.test(value)) return { kind: 'image', src: value, remote: false };
+  if (/^https?:\/\//i.test(value)) return { kind: 'image', src: value, remote: true };
+
+  const match = PROTOCOL_PATTERN.exec(value);
+  if (match) {
+    const protocol = match[1].toLowerCase();
+    const remoteSrc = protocolIconUrl(protocol, match[2]);
+    if (remoteSrc) return { kind: 'image', src: remoteSrc, remote: true };
+    return { kind: 'text', text: iconFallbackText(value) };
+  }
+
+  // 其余一律视为纯文本字符。
+  return { kind: 'text', text: iconFallbackText(value) };
+}
+
+/** 文字降级：中文取首字，拉丁字母取首字母大写，其余取首个可见字符。 */
+export function iconFallbackText(source: string): string {
+  const value = (source ?? '').trim();
+  if (!value) return '·';
+  const first = Array.from(value)[0] ?? '·';
+  if (/[a-z]/i.test(first)) return first.toUpperCase();
+  return first;
+}
+
+/** 站点名称降级用的文字占位。 */
+export function siteFallbackText(name: string): string {
+  return iconFallbackText(name);
+}
+
+/** 同源图标代理地址；用于绕过跨域限制并缓存远程图标。 */
+export function iconProxyUrl(remoteSrc: string): string {
+  return `/api/icons/proxy?url=${encodeURIComponent(remoteSrc)}`;
+}
+
+export interface ResolvedIcon {
+  kind: 'image' | 'text';
+  /** 可直接作为 `img.src` 使用；文字降级时为空。 */
+  src: string;
+  /** 是否为远程图标（需要错误降级处理）。 */
+  remote: boolean;
+  text: string;
+}
+
+/**
+ * 展示用图标解析：远程图标统一走同源代理，避免跨域与混合内容问题。
+ * 代理不可用时展示插件仍须在 `img.onerror` 中降级为文字。
+ */
+export function resolveIcon(icon: string | undefined | null, name = ''): ResolvedIcon {
+  const descriptor = parseIcon(icon);
+  if (descriptor.kind === 'image') {
+    const src = descriptor.remote ? iconProxyUrl(descriptor.src) : descriptor.src;
+    return { kind: 'image', src, remote: descriptor.remote, text: siteFallbackText(name) };
+  }
+  const text = descriptor.kind === 'text' ? descriptor.text : siteFallbackText(name);
+  return { kind: 'text', src: '', remote: false, text };
+}

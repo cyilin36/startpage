@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+.tmp/
+web/public/plugins/
+*.log
+.DS_Store
+*.local
+.vite/
+coverage/
+*.tsbuildinfo
+.pnpm-store/

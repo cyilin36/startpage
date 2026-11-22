@@ -1,0 +1,165 @@
+# 插件协议
+
+本文件是插件的唯一实现规范。核心运行时、插件作者、系统层界面均以此为准。
+
+## 1. 形态与装载
+
+插件为**单文件自包含 ES 模块**。构建产物位于 `/plugins/<id>.js`，不依赖相对路径的二次加载。
+
+模块必须默认导出一个对象：
+
+```ts
+import type { PluginModule } from '@shared';
+
+const plugin: PluginModule = {
+  manifest: {
+    id: 'my-plugin',
+    name: '示例插件',
+    version: '1.0.0',
+    identifiers: ['my.area'],
+  },
+  mount(container, ctx) {
+    …
+  },
+  update(ctx) {
+    …
+  },
+  unmount() {
+    …
+  },
+};
+
+export default plugin;
+```
+
+核心装载流程：`fetch(entry)` 取回源码 → 生成同源 Blob URL → `import()` → 校验默认导出的 `manifest`。
+因此插件源码中不得再次引用相对路径模块（构建时已打包）；远程依赖只能通过 `fetch` 自行获取。
+
+## 2. 清单（Manifest）
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `id` | 是 | 小写 kebab-case，全局唯一，1–64 字符 |
+| `name` | 是 | 展示名称 |
+| `version` | 是 | 语义化版本 |
+| `identifiers` | 是 | 声明占用的标识数组，基础标识与自由标识混合声明 |
+| `workArea` | 否 | 默认工作区域建议，见下 |
+| `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
+| `description` / `author` / `icon` / `website` | 否 | 展示信息 |
+
+`workArea` 仅作建议，核心据此设置容器初始位置，插件仍可自行布局：
+
+```ts
+workArea: {
+  anchor: 'top-right',   // fullscreen | top-left | top-right | bottom-left | bottom-right | center
+  width: '320px',        // CSS 长度：px / % / rem / em / vh / vw / auto
+  height: '180px',
+  offsetX: '24px',       // 相对锚点的偏移
+  offsetY: '24px',
+}
+```
+
+## 3. 生命周期
+
+| 钩子 | 时机 | 约定 |
+| --- | --- | --- |
+| `mount(container, ctx)` | 插件装载 | `container` 是核心分配的独立挂载容器，插件只可操作其子树 |
+| `update(ctx)` | 配置变更、排序调整、共享数据更新 | 必须幂等，不得重建根 DOM |
+| `unmount()` | 禁用、卸载、重载、关闭页面 | 必须清理事件监听、定时器、网络请求与副作用 |
+
+`mount` 与 `update` 抛出的异常会被核心捕获，插件降级为错误占位卡片（含禁用/卸载入口）；`unmount` 抛出的异常只记录日志。
+
+## 4. 隔离与样式
+
+- 核心为每个插件分配独立 Shadow Root，插件样式不会外泄，外部样式也不会影响插件。
+- `container` 位于 Shadow Root 内。插件应通过 `container.getRootNode()` 拿到 ShadowRoot 后自行注入 `<style>`：
+
+```ts
+const root = container.getRootNode() as ShadowRoot;
+const style = document.createElement('style');
+style.textContent = `.card { … }`;
+root.appendChild(style);
+```
+
+- 插件卸载时核心会移除整个 Shadow 容器，无需手动清理注入的同类节点。
+
+## 5. 指针穿透
+
+核心的插件层默认 `pointer-events: none`，只有插件主动声明为可交互的元素才接收指针事件：
+
+- 插件的可交互元素必须设置 `pointer-events: auto`。
+- 非交互容器不得设置 `pointer-events: auto`，否则会无意间阻断下层插件的点击。
+- 铺满视口的插件（如内置主界面）必须保证留白区域穿透，使下层插件仍可点击。
+
+## 6. 受控上下文 `ctx`
+
+```ts
+interface PluginContext {
+  pluginId: string;
+  manifest: PluginManifest;
+  order: number;                       // 列表序号，越小越靠前
+  config: Readonly<PluginConfig>;      // 插件私有配置的只读快照
+  setConfig(patch): Promise<void>;     // 合并写入并持久化，随后触发 update
+  data: { nav: NavDataAccess };
+  bus: EventBus;
+  reportWorkArea(rect | null): void;
+  theme: { get(); onChange(cb) };
+  openSettings(panel?): void;
+  toast(message, tone?): void;
+  onCleanup(fn): void;                 // 卸载时由核心统一执行
+  fail(error): void;                   // 主动上报致命错误，降级为错误卡片
+  log(...args): void;
+}
+```
+
+### 6.1 私有配置
+
+`ctx.config` 为该插件自己的键值映射，由服务端按插件 ID 隔离存储，随全局配置导入导出迁移。
+`ctx.setConfig(patch)` 为浅合并；写入后核心触发该插件 `update(ctx)`。
+
+### 6.2 共享数据 `data.nav`
+
+```ts
+interface NavDataAccess {
+  read(): NavData;                                  // 始终可读
+  write(next: NavData): Promise<NavWriteResult>;    // 仅写权持有者可用
+  canWrite(): boolean;
+  getWriteLockHolder(): string | null;
+  onChange(listener: () => void): () => void;
+}
+```
+
+- 在**启用且声明 `data.nav`** 的插件中，只有列表顺序最靠后（最后加载）的一个持有写入权。
+- 其余声明插件自动降级为只读，`write` 返回 `{ ok: false, reason: 'no-write-lock' }`。
+- 写入前核心以 `validateNavData` 校验；非法数据返回 `{ ok: false, reason: 'invalid-data' }`。
+- 写入成功后服务端自动保留导航历史快照，并通知所有订阅者。
+
+导航数据结构、多环境回退与图标规则见 [`architecture.md`](./architecture.md#导航数据)。
+
+### 6.3 事件总线
+
+`ctx.bus.on(event, listener)` 与 `ctx.bus.emit(event, payload)` 是跨插件唯一的数据流转通道；插件卸载时核心自动清理其订阅。事件名建议以插件名或语义前缀命名（如 `weather:refresh`）。
+
+### 6.4 动态工作区域
+
+布局随内容变化的插件应调用 `ctx.reportWorkArea(rect)` 上报当前实际区域。核心做视口范围校验与节流（约 200ms），该信息只用于展示与调试，不参与静态冲突检测。
+
+## 7. 标识与冲突
+
+- **基础标识**由核心固定：`search`、`nav`、`background`、`data.nav`，不可修改、不可重定义。
+- **自由标识**由插件自行声明，核心不解释含义，仅做字符串相等比对。
+- 两个及以上**启用中**的插件声明同一标识即构成冲突。核心只在系统层展示提示，不阻止加载、不调整顺序。
+- `data.nav` 冲突提示会同时标明当前写权归属。
+
+## 8. 错误与容错
+
+- `mount` / `update` 失败、模块加载失败或 `ctx.fail` 调用后，插件进入降级状态，显示错误占位卡片。
+- 插件缺失（外部来源不可达）时，列表保留占位并标记异常，不影响其他插件。
+- 图标加载失败必须降级为文字占位，不得破图或抛错。
+
+## 9. 构建约定
+
+- 源码目录：`plugins/<id>/src/index.ts`。
+- 构建：`pnpm build:plugins`，产物写入 `web/public/plugins/<id>.js`。
+- 只允许从 `@shared` 导入类型与工具函数（构建时打包）。
+- 插件不得读写 `localStorage` 以外的浏览器持久层；需要持久化的配置一律走 `ctx.setConfig`，导航数据走 `ctx.data.nav`。

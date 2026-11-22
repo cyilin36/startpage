@@ -1,0 +1,242 @@
+/**
+ * 核心共享类型定义。
+ *
+ * 本文件是插件协议、宿主运行时、系统层界面与服务端之间的唯一契约来源。
+ * 所有实现（前端核心、系统层、插件、服务端）只能依赖此处定义的类型，不得自行扩展语义。
+ */
+
+/** 核心固定定义的基础标识。不可修改、不可重定义。 */
+export const BASE_IDENTIFIERS = ['search', 'nav', 'background', 'data.nav'] as const;
+export type BaseIdentifier = (typeof BASE_IDENTIFIERS)[number];
+
+export type ThemeName = 'light' | 'dark';
+
+/** 系统层设置面板标识。 */
+export type SettingsPanelId = 'plugins' | 'conflicts' | 'data' | 'recovery' | 'about';
+
+/** 工作区域锚点。 */
+export type WorkAreaAnchor =
+  | 'fullscreen'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'center';
+
+/**
+ * 默认工作区域建议。核心据此设置插件容器的初始位置与尺寸；
+ * 插件仍可自行调整内部布局，该字段仅作建议，不参与冲突检测。
+ */
+export interface WorkAreaSpec {
+  anchor?: WorkAreaAnchor;
+  /** CSS 长度，如 `420px`、`60%`。 */
+  width?: string;
+  /** CSS 长度，如 `320px`、`40vh`。 */
+  height?: string;
+  /** 相对锚点的偏移，CSS 长度。 */
+  offsetX?: string;
+  offsetY?: string;
+}
+
+/** 插件清单。每个插件必须提供。 */
+export interface PluginManifest {
+  /** 全局唯一 ID，小写 kebab-case。 */
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  /** 声明的标识列表：基础标识与自由标识混合声明，核心不解释自由标识。 */
+  identifiers: string[];
+  /** 默认工作区域建议。 */
+  workArea?: WorkAreaSpec;
+  /** 是否为动态工作区域：为真时核心不做静态区域冲突检测，仅做视口校验与节流。 */
+  dynamicWorkArea?: boolean;
+  /** 展示用图标字符串，语义同导航图标。 */
+  icon?: string;
+  /** 插件主页或仓库地址。 */
+  website?: string;
+}
+
+/**
+ * 插件来源。`builtin` 表示内置插件，其余为安装来源 URL。
+ * 导出/导入时保留原始来源，便于跨实例重建插件列表。
+ */
+export type PluginSource = 'builtin' | string;
+
+/** 插件列表条目，由服务端持久化，导出包中同样使用该结构。 */
+export interface PluginEntry {
+  id: string;
+  enabled: boolean;
+  /** 原始来源：`builtin` 或安装时的 URL。 */
+  source: PluginSource;
+  /** 核心解析后的同源入口地址，如 `/plugins/builtin-home.js`。 */
+  entry?: string;
+  /** 清单快照：安装时缓存，保证插件缺失时仍可展示占位。 */
+  manifest?: PluginManifest;
+}
+
+/** 插件运行时状态。 */
+export type PluginRunState =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'degraded'
+  | 'disabled'
+  | 'missing';
+
+/** 插件运行时视图，用于系统层管理界面。 */
+export interface PluginRuntimeView {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  enabled: boolean;
+  /** 列表序号，越小越靠前（层级越低）。 */
+  order: number;
+  source: PluginSource;
+  entry?: string;
+  identifiers: string[];
+  state: PluginRunState;
+  error?: { message: string; at: number };
+  /** 是否持有 `data.nav` 实际写入权。 */
+  hasNavWriteLock: boolean;
+  dynamicWorkArea: boolean;
+  workArea?: WorkAreaSpec;
+}
+
+/** 网络环境定义（内网 / 外网 / 自定义）。 */
+export interface NavEnv {
+  id: string;
+  label: string;
+}
+
+/** 导航站点。`icon` 为自由字符串，核心仅透传。 */
+export interface NavItem {
+  id: string;
+  name: string;
+  icon: string;
+  /** 环境 ID -> 网址。 */
+  urls: Record<string, string>;
+}
+
+/** `data.nav` 导航数据结构。 */
+export interface NavData {
+  version: number;
+  activeEnv: string;
+  envs: NavEnv[];
+  items: NavItem[];
+}
+
+export const NAV_SCHEMA_VERSION = 1;
+
+/** 插件私有配置：按插件 ID 隔离的键值映射。 */
+export type PluginConfig = Record<string, unknown>;
+
+/** 全局配置包（导入 / 导出标准结构）。 */
+export interface GlobalConfigPackage {
+  schemaVersion: number;
+  exportedAt: string;
+  plugins: PluginEntry[];
+  pluginConfigs: Record<string, PluginConfig>;
+  data: {
+    nav: NavData;
+  };
+}
+
+export const CONFIG_SCHEMA_VERSION = 1;
+
+/** 导入模式：全量覆盖 / 仅导入导航数据。 */
+export type ImportMode = 'full' | 'nav';
+
+export interface ImportResult {
+  ok: boolean;
+  mode: ImportMode;
+  /** 导入前自动快照的 ID。 */
+  snapshotId?: string;
+  /** 导入包中无法恢复的外部插件。 */
+  missingPlugins: string[];
+  warnings: string[];
+  error?: string;
+}
+
+/** 快照类型。 */
+export type SnapshotKind = 'nav' | 'config' | 'import';
+
+export interface SnapshotMeta {
+  id: string;
+  kind: SnapshotKind;
+  createdAt: string;
+  /** 序列化后字节数。 */
+  size: number;
+  reason?: string;
+}
+
+/** 标识冲突。 */
+export interface IdentifierConflict {
+  identifier: string;
+  isBase: boolean;
+  pluginIds: string[];
+}
+
+export interface ConflictReport {
+  conflicts: IdentifierConflict[];
+  /** 所有启用且声明 `data.nav` 的插件 ID，按列表顺序。 */
+  navClaimants: string[];
+  /** 最后一个启用声明者，持有实际写入权；无声明者为 null。 */
+  navWriteLockHolder: string | null;
+}
+
+export interface AuthState {
+  /** 是否要求鉴权。未配置密码时为 false。 */
+  required: boolean;
+  authenticated: boolean;
+  method: 'password' | 'none';
+}
+
+/** 宿主状态快照。 */
+export interface HostState {
+  phase: 'booting' | 'auth-required' | 'ready' | 'fatal';
+  auth: AuthState;
+  plugins: PluginRuntimeView[];
+  conflicts: ConflictReport;
+  safeMode: boolean;
+  theme: ThemeName;
+  version: string;
+  error?: string;
+}
+
+/** 矩形区域（视口坐标系，单位 px）。 */
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type NavWriteResult =
+  | { ok: true; snapshotId?: string }
+  | {
+      ok: false;
+      reason: 'no-write-lock' | 'invalid-data' | 'network';
+      message?: string;
+    };
+
+/** 服务端返回的完整状态。 */
+export interface ServerState {
+  meta: {
+    schemaVersion: number;
+    updatedAt: string;
+    version: string;
+  };
+  plugins: PluginEntry[];
+  pluginConfigs: Record<string, PluginConfig>;
+  nav: NavData;
+}
+
+export interface InstallResult {
+  ok: boolean;
+  id?: string;
+  entry?: string;
+  error?: string;
+}

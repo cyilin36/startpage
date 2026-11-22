@@ -1,0 +1,51 @@
+/**
+ * 前端核心使用的服务端客户端接口。实现见 `web/src/core/http.ts`。
+ * 定义在此处便于以假实现进行单元测试。
+ */
+import type { MirrorResponse, NavPutResponse } from './api';
+import type {
+  AuthState,
+  GlobalConfigPackage,
+  ImportMode,
+  ImportResult,
+  PluginConfig,
+  PluginEntry,
+  PluginManifest,
+  ServerState,
+  SnapshotKind,
+  SnapshotMeta,
+} from './types';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly details?: string[];
+
+  constructor(message: string, status: number, details?: string[]) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export interface StartpageApi {
+  authStatus(): Promise<AuthState>;
+  login(password: string): Promise<AuthState>;
+  logout(): Promise<void>;
+  setPassword(password: string): Promise<void>;
+  getState(): Promise<ServerState>;
+  putPlugins(plugins: PluginEntry[]): Promise<ServerState>;
+  patchPlugin(
+    id: string,
+    patch: { enabled?: boolean; entry?: string; manifest?: PluginManifest },
+  ): Promise<ServerState>;
+  deletePlugin(id: string): Promise<ServerState>;
+  putPluginConfig(id: string, config: PluginConfig): Promise<ServerState>;
+  putNav(nav: unknown, reason?: string): Promise<NavPutResponse>;
+  mirrorPlugin(source: string): Promise<MirrorResponse>;
+  listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]>;
+  restoreSnapshot(id: string): Promise<ServerState>;
+  exportConfig(): Promise<GlobalConfigPackage>;
+  importConfig(pkg: GlobalConfigPackage, mode: ImportMode): Promise<ImportResult>;
+  resetConfig(): Promise<ServerState>;
+}
