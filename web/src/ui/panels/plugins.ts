@@ -4,7 +4,7 @@
  * 列表按插件 ID 做键控增量更新：状态订阅触发刷新时复用已有行元素，
  * 避免整页重建导致焦点与输入状态丢失。
  */
-import { BUILTIN_PLUGINS } from '@shared';
+import { BUILTIN_PLUGINS, isBaseLayerPlugin } from '@shared';
 import type { HostState, PluginRuntimeView } from '@shared';
 import type { Panel, Tone, UiContext } from '../context';
 import {
@@ -349,6 +349,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
 
     root.addEventListener('dragover', (event) => {
       if (!dragId || dragId === rowState.plugin.id) return;
+      if (isBaseLayerPlugin(dragId) !== rowState.plugin.baseLayer) return;
       event.preventDefault();
       const transfer = (event as DragEvent).dataTransfer;
       if (transfer) transfer.dropEffect = 'move';
@@ -369,6 +370,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
 
     root.addEventListener('drop', (event) => {
       if (!dragId || dragId === rowState.plugin.id) return;
+      if (isBaseLayerPlugin(dragId) !== rowState.plugin.baseLayer) return;
       event.preventDefault();
       const rect = root.getBoundingClientRect();
       const after = event.clientY > rect.top + rect.height / 2;
@@ -382,7 +384,12 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     return refs;
   }
 
-  function refreshRow(row: RowRefs, plugin: PluginRuntimeView, index: number, total: number): void {
+  function refreshRow(
+    row: RowRefs,
+    plugin: PluginRuntimeView,
+    index: number,
+    plugins: readonly PluginRuntimeView[],
+  ): void {
     row.state.plugin = plugin;
     row.root.classList.toggle('sp-row-disabled', !plugin.enabled);
     row.root.dataset.state = plugin.state;
@@ -413,6 +420,12 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       entry.title = `入口：${plugin.entry}`;
       row.meta.appendChild(entry);
     }
+    if (plugin.baseLayer) {
+      const base = el('span', 'sp-badge sp-badge-info', '基础层');
+      base.dataset.role = 'base-layer';
+      base.title = '固定位于列表最底层，扩展插件只能叠放在其上';
+      row.meta.appendChild(base);
+    }
     if (plugin.hasNavWriteLock) {
       const lock = el('span', 'sp-badge sp-badge-warn', 'data.nav 写权');
       lock.dataset.role = 'nav-lock';
@@ -430,12 +443,20 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       `${plugin.enabled ? '禁用' : '启用'}插件 ${plugin.name || plugin.id}`,
     );
 
-    row.moveUp.disabled = index <= 0;
-    row.moveDown.disabled = index >= total - 1;
+    const previous = plugins[index - 1];
+    const next = plugins[index + 1];
+    const sameGroup = (other: PluginRuntimeView | undefined): boolean =>
+      Boolean(other) && Boolean(other?.baseLayer) === plugin.baseLayer;
+    row.moveUp.disabled = !sameGroup(previous);
+    row.moveDown.disabled = !sameGroup(next);
+    row.moveUp.title = plugin.baseLayer ? '基础层内部可调整顺序' : '调整叠放顺序';
+    row.moveDown.title = row.moveUp.title;
     row.moveUp.setAttribute('aria-label', `上移插件 ${plugin.name || plugin.id}`);
     row.moveDown.setAttribute('aria-label', `下移插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
     row.reload.setAttribute('aria-label', `重新加载插件 ${plugin.name || plugin.id}`);
+    // 基础层插件固定存在，只允许禁用，不提供卸载入口。
+    row.uninstall.hidden = plugin.baseLayer;
     row.uninstall.setAttribute('aria-label', `卸载插件 ${plugin.name || plugin.id}`);
   }
 
@@ -478,7 +499,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
         row = createRow(plugin);
         rows.set(plugin.id, row);
       }
-      refreshRow(row, plugin, index, plugins.length);
+      refreshRow(row, plugin, index, plugins);
     });
     for (const [id, row] of rows) {
       if (seen.has(id)) continue;

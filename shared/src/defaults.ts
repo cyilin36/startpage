@@ -10,7 +10,7 @@ import { createDefaultNav, isPlainObject, normalizeNavData } from './nav';
 import { CONFIG_SCHEMA_VERSION, NAV_SCHEMA_VERSION } from './types';
 import type { PluginConfig, PluginEntry, ServerState } from './types';
 
-/** 默认有序插件列表：仅内置主界面插件，位于最底层且开箱即用。 */
+/** 默认有序插件列表：背景、搜索、导航三个基础层插件，固定在最底层且开箱即用。 */
 export function createDefaultPlugins(): PluginEntry[] {
   return BUILTIN_PLUGINS.filter((plugin) =>
     DEFAULT_ENABLED_PLUGIN_IDS.includes(plugin.id),

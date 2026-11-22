@@ -1,28 +1,26 @@
 /**
- * 内置主界面的纯逻辑：配置归一化、搜索 URL 构造、导航数据编辑 reducer、
- * 图标降级视图模型与写权错误文案。
+ * 导航插件的纯逻辑：视图配置归一化、导航数据编辑 reducer、环境回退、
+ * 图标降级视图模型、本地会话环境覆盖与写权错误文案。
  *
  * 本模块不接触 DOM，便于在 node 环境下测试。
  */
 import {
   cloneNavData,
+  ENV_OVERRIDE_STORAGE_KEY,
   envFallbackOrder,
   findBuiltin,
   isSafeHref,
+  LIMITS,
   nextEnvId,
   nextNavItemId,
   resolveIcon,
   resolveNavUrl,
   trimTo,
 } from '@shared';
-import type {
-  NavData,
-  NavItem,
-  NavWriteResult,
-  PluginConfig,
-  ResolvedIcon,
-} from '@shared';
-import { ENV_OVERRIDE_STORAGE_KEY, LIMITS } from '@shared';
+import type { NavData, NavItem, NavWriteResult, ResolvedIcon } from '@shared';
+import type { StorageLike } from '../../_shared/dom';
+
+export type { StorageLike };
 
 /* ------------------------------------------------------------------ */
 /* 通用归一化工具                                                      */
@@ -49,212 +47,6 @@ export function asBoolean(value: unknown, fallback: boolean): boolean {
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-/* ------------------------------------------------------------------ */
-/* 背景配置                                                            */
-/* ------------------------------------------------------------------ */
-
-export const BACKGROUND_TYPES = ['theme', 'gradient', 'solid', 'image'] as const;
-export type BackgroundType = (typeof BACKGROUND_TYPES)[number];
-
-export interface BackgroundConfig {
-  type: BackgroundType;
-  /** 渐变起始色。 */
-  gradientFrom: string;
-  /** 渐变结束色。 */
-  gradientTo: string;
-  /** 渐变角度（deg）。 */
-  gradientAngle: number;
-  /** 纯色背景色。 */
-  color: string;
-  /** 图片地址，仅接受 http(s)。 */
-  imageUrl: string;
-  /** 图片模糊半径（px）。 */
-  blur: number;
-  /** 遮罩不透明度（0–1）。 */
-  overlay: number;
-}
-
-const CSS_HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const CSS_FUNCTION_COLOR = /^(?:rgb|rgba|hsl|hsla)\([^()]{1,96}\)$/i;
-const CSS_NAMED_COLOR = /^[a-z]{3,24}$/i;
-
-/** 校验一个 CSS 颜色值；拒绝 `url()` 等可能引入外部资源的写法。 */
-export function isCssColor(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 96) return false;
-  return (
-    CSS_HEX_COLOR.test(trimmed) ||
-    CSS_FUNCTION_COLOR.test(trimmed) ||
-    CSS_NAMED_COLOR.test(trimmed)
-  );
-}
-
-export function createDefaultBackgroundConfig(): BackgroundConfig {
-  return {
-    type: 'theme',
-    gradientFrom: '#0f172a',
-    gradientTo: '#1e293b',
-    gradientAngle: 135,
-    color: '#0f172a',
-    imageUrl: '',
-    blur: 12,
-    overlay: 0.35,
-  };
-}
-
-export function normalizeBackgroundConfig(raw: unknown): BackgroundConfig {
-  const defaults = createDefaultBackgroundConfig();
-  const source = asRecord(raw);
-  const type = asString(source.type, defaults.type) as BackgroundType;
-  const gradientFrom = asString(source.gradientFrom, defaults.gradientFrom);
-  const gradientTo = asString(source.gradientTo, defaults.gradientTo);
-  const color = asString(source.color, defaults.color);
-  const imageUrl = trimTo(asString(source.imageUrl, defaults.imageUrl), LIMITS.urlLength);
-  return {
-    type: (BACKGROUND_TYPES as readonly string[]).includes(type) ? type : defaults.type,
-    gradientFrom: isCssColor(gradientFrom) ? gradientFrom.trim() : defaults.gradientFrom,
-    gradientTo: isCssColor(gradientTo) ? gradientTo.trim() : defaults.gradientTo,
-    gradientAngle: Math.round(clamp(asNumber(source.gradientAngle, defaults.gradientAngle), 0, 360)),
-    color: isCssColor(color) ? color.trim() : defaults.color,
-    imageUrl: isSafeHref(imageUrl) ? imageUrl : '',
-    blur: Math.round(clamp(asNumber(source.blur, defaults.blur), 0, 40)),
-    overlay: Math.round(clamp(asNumber(source.overlay, defaults.overlay), 0, 1) * 100) / 100,
-  };
-}
-
-export interface BackgroundLayerStyles {
-  /** 背景层内联样式，直接 Object.assign 到元素 style。 */
-  layer: Record<string, string>;
-  /** 遮罩层内联样式。 */
-  overlay: Record<string, string>;
-  /** 实际渲染模式：图片地址缺失或非法时回退为渐变。 */
-  mode: BackgroundType;
-}
-
-export function gradientCss(background: BackgroundConfig): string {
-  return `linear-gradient(${background.gradientAngle}deg, ${background.gradientFrom}, ${background.gradientTo})`;
-}
-
-export function backgroundCss(background: BackgroundConfig): BackgroundLayerStyles {
-  // 跟随主题：背景直接使用核心提供的主题变量，明暗切换无需重新渲染。
-  if (background.type === 'theme') {
-    return {
-      mode: 'theme',
-      layer: { background: 'var(--sp-bg, #17181c)' },
-      overlay: { display: 'none' },
-    };
-  }
-
-  const overlay: Record<string, string> =
-    background.overlay > 0
-      ? { backgroundColor: `rgba(0, 0, 0, ${background.overlay})` }
-      : { display: 'none' };
-
-  if (background.type === 'image' && background.imageUrl) {
-    const layer: Record<string, string> = {
-      backgroundImage: `url("${background.imageUrl}")`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center center',
-      backgroundRepeat: 'no-repeat',
-    };
-    if (background.blur > 0) {
-      // 模糊会在边缘产生透明过渡，轻微放大以遮盖。
-      layer.filter = `blur(${background.blur}px)`;
-      layer.transform = 'scale(1.08)';
-    }
-    return { mode: 'image', layer, overlay };
-  }
-
-  if (background.type === 'solid') {
-    return { mode: 'solid', layer: { backgroundColor: background.color }, overlay };
-  }
-
-  // 渐变；图片模式缺少可用地址时同样回退到渐变，避免空白背景。
-  return { mode: 'gradient', layer: { backgroundImage: gradientCss(background) }, overlay };
-}
-
-/* ------------------------------------------------------------------ */
-/* 搜索配置                                                            */
-/* ------------------------------------------------------------------ */
-
-export const SEARCH_ENGINE_IDS = ['google', 'bing', 'baidu', 'duckduckgo', 'custom'] as const;
-export type SearchEngineId = (typeof SEARCH_ENGINE_IDS)[number];
-
-export interface SearchEngineDefinition {
-  id: SearchEngineId;
-  label: string;
-  /** `{q}` 为查询占位符；自定义引擎无固定模板。 */
-  template: string;
-}
-
-export const SEARCH_ENGINES: readonly SearchEngineDefinition[] = [
-  { id: 'google', label: 'Google', template: 'https://www.google.com/search?q={q}' },
-  { id: 'bing', label: '必应', template: 'https://www.bing.com/search?q={q}' },
-  { id: 'baidu', label: '百度', template: 'https://www.baidu.com/s?wd={q}' },
-  { id: 'duckduckgo', label: 'DuckDuckGo', template: 'https://duckduckgo.com/?q={q}' },
-  { id: 'custom', label: '自定义', template: '' },
-];
-
-export const DEFAULT_SEARCH_TEMPLATE = SEARCH_ENGINES[0].template;
-
-export interface SearchConfig {
-  engine: SearchEngineId;
-  /** 自定义搜索模板，必须包含 `{q}`。 */
-  customTemplate: string;
-  placeholder: string;
-  /** 是否在新标签页打开搜索结果。 */
-  openInNewTab: boolean;
-}
-
-export function createDefaultSearchConfig(): SearchConfig {
-  return {
-    engine: 'google',
-    customTemplate: DEFAULT_SEARCH_TEMPLATE,
-    placeholder: '搜索，或按 / 聚焦…',
-    openInNewTab: true,
-  };
-}
-
-export function normalizeSearchConfig(raw: unknown): SearchConfig {
-  const defaults = createDefaultSearchConfig();
-  const source = asRecord(raw);
-  const engine = asString(source.engine, defaults.engine) as SearchEngineId;
-  return {
-    engine: (SEARCH_ENGINE_IDS as readonly string[]).includes(engine) ? engine : defaults.engine,
-    customTemplate: trimTo(asString(source.customTemplate, defaults.customTemplate), LIMITS.urlLength),
-    placeholder: trimTo(asString(source.placeholder, defaults.placeholder), 60) || defaults.placeholder,
-    openInNewTab: asBoolean(source.openInNewTab, defaults.openInNewTab),
-  };
-}
-
-/** 校验自定义模板可用：包含 `{q}` 且替换后为合法 http(s) 地址。 */
-export function isUsableSearchTemplate(template: string): boolean {
-  const trimmed = template.trim();
-  if (!trimmed.includes('{q}')) return false;
-  return isSafeHref(trimmed.split('{q}').join('test'));
-}
-
-/** 实际使用的模板：自定义模板不可用时回退到内置默认引擎。 */
-export function resolveSearchTemplate(config: SearchConfig): string {
-  if (config.engine === 'custom') {
-    return isUsableSearchTemplate(config.customTemplate)
-      ? config.customTemplate.trim()
-      : DEFAULT_SEARCH_TEMPLATE;
-  }
-  const engine = SEARCH_ENGINES.find((item) => item.id === config.engine);
-  return engine?.template || DEFAULT_SEARCH_TEMPLATE;
-}
-
-/** 构造搜索地址；查询为空或结果非法时返回 null。 */
-export function buildSearchUrl(query: string, config: SearchConfig): string | null {
-  const trimmed = (query ?? '').trim();
-  if (!trimmed) return null;
-  const template = resolveSearchTemplate(config);
-  if (!template.includes('{q}')) return null;
-  const url = template.split('{q}').join(encodeURIComponent(trimmed));
-  return isSafeHref(url) ? url : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -296,34 +88,6 @@ export function viewCssVars(view: ViewConfig): Record<string, string> {
   return {
     '--icon-size': `${iconSize}px`,
     '--tile-min': `${Math.round(clamp(iconSize * 2.2, 84, 132))}px`,
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* 插件配置总入口                                                      */
-/* ------------------------------------------------------------------ */
-
-export interface HomeConfig {
-  background: BackgroundConfig;
-  search: SearchConfig;
-  view: ViewConfig;
-}
-
-export function createDefaultHomeConfig(): HomeConfig {
-  return {
-    background: createDefaultBackgroundConfig(),
-    search: createDefaultSearchConfig(),
-    view: createDefaultViewConfig(),
-  };
-}
-
-/** 宽容归一化私有配置；任何字段缺失或非法都回退到默认值。 */
-export function normalizeHomeConfig(raw: PluginConfig | null | undefined): HomeConfig {
-  const source = asRecord(raw);
-  return {
-    background: normalizeBackgroundConfig(source.background),
-    search: normalizeSearchConfig(source.search),
-    view: normalizeViewConfig(source.view),
   };
 }
 
@@ -507,12 +271,6 @@ export function draftFromItem(item: NavItem | undefined): NavItemDraft {
 /* ------------------------------------------------------------------ */
 /* 环境会话覆盖（localStorage）                                        */
 /* ------------------------------------------------------------------ */
-
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem?(key: string): void;
-}
 
 /** 读取本地会话环境覆盖；数据损坏时返回 null。 */
 export function readEnvOverride(storage: StorageLike | null | undefined): string | null {

@@ -101,6 +101,8 @@ export interface PluginRuntimeView {
   error?: { message: string; at: number };
   /** 是否持有 `data.nav` 实际写入权。 */
   hasNavWriteLock: boolean;
+  /** 是否为固定在列表最底层的基础插件。 */
+  baseLayer: boolean;
   dynamicWorkArea: boolean;
   workArea?: WorkAreaSpec;
 }

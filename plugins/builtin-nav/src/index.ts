@@ -1,24 +1,33 @@
 /**
- * 内置主界面插件：全屏背景、搜索、导航展示与导航编辑。
+ * 导航插件：多环境导航展示与基础导航编辑。
  *
- * 单文件自包含：仅从 `@shared` 导入类型与工具函数，样式注入插件自己的
- * Shadow Root。全屏铺满但留白穿透，只有交互元素接收指针事件。
+ * 只从 `@shared` 与 plugins 内相对路径导入；样式注入自己的 Shadow Root。
+ * 全屏容器铺满但指针穿透，只有导航卡片、环境切换、工具条与编辑面板
+ * 接收指针事件。
  */
 import type { NavData, PluginConfig, PluginContext, PluginManifest, PluginModule } from '@shared';
-import { throttle } from '@shared';
-import { navEnvLabel } from '@shared';
+import { cloneNavData, navEnvLabel, throttle } from '@shared';
+import {
+  createIconNode,
+  el,
+  ensurePositioned,
+  injectStyles,
+  makeButton,
+  safeLocalStorage,
+  setHidden,
+  svgIcon,
+} from '../../_shared/dom';
+import type { StorageLike } from '../../_shared/dom';
 import {
   addEnv,
-  backgroundCss,
   buildNavCards,
-  buildSearchUrl,
-  createDefaultHomeConfig,
+  createDefaultViewConfig,
   createNavItem,
   draftFromItem,
   fallbackHint,
   moveNavItem,
   navWriteErrorMessage,
-  normalizeHomeConfig,
+  normalizeViewConfig,
   readEnvOverride,
   readonlyBannerText,
   removeEnv,
@@ -31,114 +40,20 @@ import {
   viewCssVars,
   writeEnvOverride,
 } from './model';
-import type {
-  BackgroundType,
-  HomeConfig,
-  NavCardModel,
-  NavItemDraft,
-  SearchEngineId,
-  StorageLike,
-} from './model';
+import type { NavCardModel, NavItemDraft, ViewConfig } from './model';
 
 const manifest: PluginManifest = {
-  id: 'builtin-home',
-  name: '内置主界面',
+  id: 'builtin-nav',
+  name: '导航',
   version: '1.0.0',
-  description: '背景、搜索、导航展示与导航编辑',
-  identifiers: ['background', 'search', 'nav', 'data.nav'],
+  description: '导航展示、多环境切换与基础导航编辑',
+  identifiers: ['nav', 'data.nav'],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
 };
 
-/* ------------------------------------------------------------------ */
-/* 内联 SVG 与 DOM 小工具                                              */
-/* ------------------------------------------------------------------ */
-
-const SVG_ICONS = {
-  search:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>',
-  arrow:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
-  edit:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>',
-  settings:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>',
-  close:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-  plus:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
-} as const;
-
-type IconName = keyof typeof SVG_ICONS;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className = '',
-  text = '',
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function makeButton(label: string, className = 'btn', title = ''): HTMLButtonElement {
-  const button = el('button', className, label);
-  button.type = 'button';
-  if (title) button.title = title;
-  return button;
-}
-
-function svgIcon(name: IconName, className = 'icon'): HTMLSpanElement {
-  const span = el('span', className);
-  span.innerHTML = SVG_ICONS[name];
-  return span;
-}
-
-function safeLocalStorage(): StorageLike | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-}
-
-/* ------------------------------------------------------------------ */
-/* 状态类型                                                            */
-/* ------------------------------------------------------------------ */
-
-type PanelMode = 'closed' | 'edit' | 'settings';
-type EditingState = { mode: 'closed' } | { mode: 'add' } | { mode: 'edit'; id: string };
-
-interface HomeRefs {
-  root: HTMLDivElement;
-  bg: HTMLDivElement;
-  bgOverlay: HTMLDivElement;
-  main: HTMLDivElement;
-  banner: HTMLDivElement;
-  searchForm: HTMLFormElement;
-  searchInput: HTMLInputElement;
-  navSection: HTMLDivElement;
-  envTabs: HTMLDivElement;
-  grid: HTMLDivElement;
-  empty: HTMLDivElement;
-  emptyButton: HTMLButtonElement;
-  tools: HTMLDivElement;
-  editButton: HTMLButtonElement;
-  settingsButton: HTMLButtonElement;
-  panel: HTMLDivElement;
-  panelTitle: HTMLSpanElement;
-  panelBody: HTMLDivElement;
-}
-
 const STYLES = `
-.home {
+.nav {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -147,90 +62,29 @@ const STYLES = `
   font-family: var(--sp-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', 'PingFang SC', sans-serif);
   -webkit-font-smoothing: antialiased;
 }
-.home * { box-sizing: border-box; }
-.home-bg {
+.nav * { box-sizing: border-box; }
+.nav-scroll {
   position: absolute;
-  inset: 0;
-  z-index: 0;
-  background-color: var(--sp-bg, #0f172a);
-  will-change: filter;
-}
-.home-bg-overlay { position: absolute; inset: 0; z-index: 1; }
-.home-scroll {
-  position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: clamp(240px, 45vh, 480px);
+  bottom: 0;
   z-index: 2;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--sp-border, rgba(148, 163, 184, 0.4)) transparent;
+  pointer-events: none;
 }
-.home-main {
+.nav-main {
   width: min(100%, 1024px);
-  min-height: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(18px, 3vh, 32px);
-  padding: clamp(48px, 13vh, 160px) clamp(16px, 4vw, 40px) 104px;
+  gap: clamp(14px, 2.2vh, 24px);
+  padding: 0 clamp(16px, 4vw, 40px) 104px;
 }
-.search-card {
-  pointer-events: auto;
-  width: min(680px, 100%);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px 8px 18px;
-  border: 1px solid var(--sp-card-border, rgba(255, 255, 255, 0.16));
-  border-radius: var(--sp-radius, 18px);
-  background: var(--sp-card-bg, rgba(15, 23, 42, 0.42));
-  box-shadow: var(--sp-shadow, 0 18px 50px rgba(2, 6, 23, 0.35));
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
-}
-.search-card:focus-within {
-  border-color: var(--sp-accent, rgba(96, 165, 250, 0.65));
-  background: var(--sp-card-bg, rgba(15, 23, 42, 0.56));
-  box-shadow: var(--sp-shadow, 0 20px 60px rgba(2, 6, 23, 0.5));
-}
-.search-icon {
-  flex: 0 0 auto;
-  width: 21px;
-  height: 21px;
-  display: grid;
-  place-items: center;
-  color: var(--sp-fg-muted, rgba(226, 232, 240, 0.75));
-}
-.search-icon svg { width: 100%; height: 100%; }
-.search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 10px 2px;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--sp-fg, #f8fafc);
-  font: inherit;
-  font-size: clamp(15px, 1.6vw, 17px);
-}
-.search-input::placeholder { color: var(--sp-fg-muted, rgba(203, 213, 225, 0.6)); }
-.search-submit {
-  flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 12px;
-  background: var(--sp-accent, #60a5fa);
-  color: var(--sp-accent-fg, #0f172a);
-  cursor: pointer;
-  transition: transform 0.15s ease, filter 0.15s ease;
-}
-.search-submit svg { width: 18px; height: 18px; }
-.search-submit:hover { filter: brightness(1.08); transform: translateY(-1px); }
 .readonly-banner {
   pointer-events: none;
   width: min(680px, 100%);
@@ -362,7 +216,7 @@ const STYLES = `
 .empty-icon svg { width: 100%; height: 100%; }
 .empty-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--sp-fg, #f8fafc); }
 .empty-text { margin: 0; font-size: 13px; line-height: 1.6; color: var(--sp-fg-muted, rgba(203, 213, 225, 0.75)); }
-.home-tools {
+.nav-tools {
   position: absolute;
   right: 18px;
   bottom: 18px;
@@ -562,10 +416,11 @@ input[type="url"] { font-family: var(--sp-font-mono, ui-monospace, SFMono-Regula
 }
 .btn-primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--sp-accent, #60a5fa); }
 .hidden { display: none !important; }
+[hidden] { display: none !important; }
 @media (max-width: 560px) {
   .nav-grid[data-cols] { grid-template-columns: repeat(auto-fill, minmax(clamp(74px, 28vw, 96px), 1fr)); }
-  .home-main { padding-top: clamp(90px, 20vh, 150px); }
-  .home-tools { right: 12px; bottom: 12px; }
+  .nav-scroll { top: clamp(200px, 42vh, 420px); }
+  .nav-tools { right: 12px; bottom: 12px; }
   .tool-btn { padding: 0 11px; }
   .tool-btn .tool-label { display: none; }
   .panel {
@@ -579,19 +434,33 @@ input[type="url"] { font-family: var(--sp-font-mono, ui-monospace, SFMono-Regula
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .site-card, .search-submit, .env-tab { transition: none; }
+  .site-card, .env-tab { transition: none; }
 }
 `;
 
-/* ------------------------------------------------------------------ */
-/* 插件实现                                                            */
-/* ------------------------------------------------------------------ */
+type PanelMode = 'closed' | 'edit' | 'settings';
+type EditingState = { mode: 'closed' } | { mode: 'add' } | { mode: 'edit'; id: string };
 
-class HomePlugin {
+interface NavRefs {
+  root: HTMLDivElement;
+  main: HTMLDivElement;
+  banner: HTMLDivElement;
+  envTabs: HTMLDivElement;
+  grid: HTMLDivElement;
+  empty: HTMLDivElement;
+  emptyButton: HTMLButtonElement;
+  editButton: HTMLButtonElement;
+  settingsButton: HTMLButtonElement;
+  panel: HTMLDivElement;
+  panelTitle: HTMLSpanElement;
+  panelBody: HTMLDivElement;
+}
+
+class NavPlugin {
   private readonly container: HTMLElement;
   private ctx: PluginContext;
-  private refs!: HomeRefs;
-  private config: HomeConfig = createDefaultHomeConfig();
+  private refs!: NavRefs;
+  private config: ViewConfig = createDefaultViewConfig();
   private nav: NavData;
   private readonly storage: StorageLike | null;
   private override: string | null;
@@ -603,7 +472,8 @@ class HomePlugin {
   private navUnsub: (() => void) | null = null;
   private configTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPatch: PluginConfig = {};
-  private reportArea: (() => void) & { cancel(): void };
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly reportArea: (() => void) & { cancel(): void };
 
   constructor(container: HTMLElement, ctx: PluginContext) {
     this.container = container;
@@ -617,11 +487,8 @@ class HomePlugin {
   /* ---------------- 生命周期 ---------------- */
 
   mount(): void {
-    this.injectStyles();
-    if (window.getComputedStyle(this.container).position === 'static') {
-      // 为满屏布局提供定位上下文，不改变核心设置的尺寸。
-      this.container.style.position = 'relative';
-    }
+    injectStyles(this.container, STYLES);
+    ensurePositioned(this.container);
     this.buildDom();
     this.applyContext(this.ctx);
     this.renderNav();
@@ -650,22 +517,17 @@ class HomePlugin {
     document.removeEventListener('keydown', this.onDocumentKeyDown);
     document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
     window.removeEventListener('resize', this.onWindowResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.reportArea.cancel();
     this.refs?.root.remove();
   }
 
   /* ---------------- 初始化 ---------------- */
 
-  private injectStyles(): void {
-    const root = this.container.getRootNode() as ShadowRoot;
-    const style = document.createElement('style');
-    style.textContent = STYLES;
-    root.appendChild(style);
-  }
-
   private applyContext(ctx: PluginContext): void {
     this.ctx = ctx;
-    this.config = normalizeHomeConfig(ctx.config);
+    this.config = normalizeViewConfig(ctx.config.view);
     this.nav = ctx.data.nav.read();
     this.writeDenied = false;
     this.navUnsub?.();
@@ -679,72 +541,60 @@ class HomePlugin {
   }
 
   private buildDom(): void {
-    const root = el('div', 'home');
-    const bg = el('div', 'home-bg');
-    const bgOverlay = el('div', 'home-bg-overlay');
-    const scroll = el('div', 'home-scroll');
-    const main = el('div', 'home-main');
-    const banner = el('div', 'readonly-banner hidden');
-
-    const searchForm = el('form', 'search-card');
-    searchForm.setAttribute('role', 'search');
-    const searchInput = el('input', 'search-input');
-    searchInput.type = 'text';
-    searchInput.autocomplete = 'off';
-    searchInput.spellcheck = false;
-    searchInput.setAttribute('aria-label', '搜索');
-    const searchSubmit = makeButton('', 'search-submit', '搜索');
-    searchSubmit.type = 'submit';
-    searchSubmit.append(svgIcon('arrow', 'icon'));
-    searchForm.append(svgIcon('search', 'search-icon'), searchInput, searchSubmit);
+    const root = el('div', 'nav');
+    const scroll = el('div', 'nav-scroll');
+    const main = el('div', 'nav-main');
+    const banner = el('div', 'readonly-banner');
+    setHidden(banner, true);
 
     const navSection = el('div', 'nav-section');
     const envTabs = el('div', 'env-tabs');
     const grid = el('div', 'nav-grid');
     grid.dataset.cols = '0';
-    const empty = el('div', 'empty-state hidden');
+    const empty = el('div', 'empty-state');
+    setHidden(empty, true);
     empty.append(svgIcon('plus', 'empty-icon'));
     empty.append(el('p', 'empty-title', '还没有导航站点'));
     empty.append(el('p', 'empty-text', '添加常用站点后，可按环境保存不同的访问地址。'));
     const emptyButton = makeButton('添加站点', 'btn btn-primary');
     empty.append(emptyButton);
     navSection.append(envTabs, grid, empty);
-    main.append(banner, searchForm, navSection);
+    main.append(banner, navSection);
     scroll.append(main);
 
-    const tools = el('div', 'home-tools');
+    const tools = el('div', 'nav-tools');
     const editButton = makeButton('', 'tool-btn', '编辑导航');
+    editButton.setAttribute('aria-label', '编辑导航');
     editButton.append(svgIcon('edit'), el('span', 'tool-label', '编辑'));
     const settingsButton = makeButton('', 'tool-btn', '主界面设置');
+    settingsButton.setAttribute('aria-label', '主界面设置');
     settingsButton.append(svgIcon('settings'), el('span', 'tool-label', '设置'));
     tools.append(editButton, settingsButton);
 
-    const panel = el('div', 'panel hidden');
+    const panel = el('div', 'panel');
+    setHidden(panel, true);
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', '导航设置');
     const panelHead = el('div', 'panel-head');
     const panelTitle = el('span', 'panel-title');
     const panelClose = makeButton('', 'panel-close', '关闭');
+    panelClose.setAttribute('aria-label', '关闭面板');
     panelClose.append(svgIcon('close'));
     panelHead.append(panelTitle, panelClose);
     const panelBody = el('div', 'panel-body');
     panel.append(panelHead, panelBody);
 
-    root.append(bg, bgOverlay, scroll, tools, panel);
+    root.append(scroll, tools, panel);
     this.container.append(root);
 
     this.refs = {
       root,
-      bg,
-      bgOverlay,
       main,
       banner,
-      searchForm,
-      searchInput,
-      navSection,
       envTabs,
       grid,
       empty,
       emptyButton,
-      tools,
       editButton,
       settingsButton,
       panel,
@@ -752,10 +602,6 @@ class HomePlugin {
       panelBody,
     };
 
-    searchForm.addEventListener('submit', (event) => {
-      event.preventDefault();
-      this.submitSearch();
-    });
     editButton.addEventListener('click', () => {
       if (this.panel === 'edit') this.closePanel();
       else this.openPanel('edit');
@@ -772,6 +618,11 @@ class HomePlugin {
         this.renderPanel();
       }
     });
+
+    if (typeof ResizeObserver === 'function') {
+      this.resizeObserver = new ResizeObserver(() => this.reportArea());
+      this.resizeObserver.observe(main);
+    }
   }
 
   private bindGlobalEvents(): void {
@@ -783,29 +634,9 @@ class HomePlugin {
 
   private readonly onDocumentKeyDown = (event: KeyboardEvent): void => {
     if (this.destroyed || !this.refs) return;
-    const editable = isEditableTarget(event.target);
-    if (
-      event.key === '/' &&
-      !editable &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey
-    ) {
-      event.preventDefault();
-      this.refs.searchInput.focus();
-      this.refs.searchInput.select();
-      return;
-    }
     if (event.key !== 'Escape') return;
-    if (event.target === this.refs.searchInput) {
-      this.refs.searchInput.value = '';
-      return;
-    }
-    if (this.panel !== 'closed') {
-      this.closePanel();
-      return;
-    }
-    if (!editable && this.refs.searchInput.value) this.refs.searchInput.value = '';
+    if (this.panel === 'closed') return;
+    this.closePanel();
   };
 
   private readonly onDocumentPointerDown = (event: PointerEvent): void => {
@@ -819,7 +650,7 @@ class HomePlugin {
 
   private reportCurrentArea(): void {
     if (this.destroyed || !this.refs) return;
-    const rect = this.refs.root.getBoundingClientRect();
+    const rect = this.refs.main.getBoundingClientRect();
     this.ctx.reportWorkArea({
       x: Math.round(rect.x),
       y: Math.round(rect.y),
@@ -832,19 +663,12 @@ class HomePlugin {
 
   private applyConfig(): void {
     if (!this.refs) return;
-    const { background, search, view } = this.config;
-    const styles = backgroundCss(background);
-    this.refs.bg.removeAttribute('style');
-    Object.assign(this.refs.bg.style, styles.layer);
-    this.refs.bgOverlay.removeAttribute('style');
-    Object.assign(this.refs.bgOverlay.style, styles.overlay);
-    this.refs.searchInput.placeholder = search.placeholder;
-    for (const [key, value] of Object.entries(viewCssVars(view))) {
+    for (const [key, value] of Object.entries(viewCssVars(this.config))) {
       this.refs.root.style.setProperty(key, value);
     }
-    this.refs.grid.dataset.cols = String(view.columns);
-    this.refs.root.classList.toggle('hide-names', !view.showNames);
-    this.refs.root.classList.toggle('hide-env-tabs', !view.showEnvTabs);
+    this.refs.grid.dataset.cols = String(this.config.columns);
+    this.refs.root.classList.toggle('hide-names', !this.config.showNames);
+    this.refs.root.classList.toggle('hide-env-tabs', !this.config.showEnvTabs);
   }
 
   /* ---------------- 渲染：导航 ---------------- */
@@ -857,34 +681,34 @@ class HomePlugin {
 
     const writable = this.isWritable();
     if (writable) {
-      this.refs.banner.classList.add('hidden');
+      setHidden(this.refs.banner, true);
     } else {
       this.refs.banner.textContent = readonlyBannerText(this.ctx.data.nav.getWriteLockHolder());
-      this.refs.banner.classList.remove('hidden');
+      setHidden(this.refs.banner, false);
     }
 
     const cards = buildNavCards(this.nav, this.displayEnv);
     this.refs.grid.replaceChildren(...cards.map((card) => this.createCard(card)));
     const isEmpty = cards.length === 0;
-    this.refs.grid.classList.toggle('hidden', isEmpty);
-    this.refs.empty.classList.toggle('hidden', !isEmpty);
-    this.refs.emptyButton.textContent = writable ? '添加站点' : '查看只读原因';
+    setHidden(this.refs.grid, isEmpty);
+    setHidden(this.refs.empty, !isEmpty);
+    this.refs.emptyButton.textContent = '添加站点';
     this.refs.editButton.classList.toggle('is-active', this.panel === 'edit');
     this.refs.settingsButton.classList.toggle('is-active', this.panel === 'settings');
+    this.reportArea();
   }
 
   private renderEnvTabs(): void {
     const tabs = this.refs.envTabs;
     tabs.replaceChildren();
-    if (!this.config.view.showEnvTabs || this.nav.envs.length < 2) {
-      tabs.classList.add('hidden');
-      return;
-    }
-    tabs.classList.remove('hidden');
+    setHidden(tabs, !this.config.showEnvTabs || this.nav.envs.length < 2);
     for (const env of this.nav.envs) {
       const button = makeButton(env.label, 'env-tab');
       button.dataset.envId = env.id;
-      if (env.id === this.displayEnv) button.classList.add('is-active');
+      button.textContent = env.label;
+      const active = env.id === this.displayEnv;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
       button.addEventListener('click', () => {
         this.override = env.id;
         writeEnvOverride(this.storage, env.id);
@@ -902,22 +726,7 @@ class HomePlugin {
     );
     if (!card.available) node.classList.add('is-unavailable');
 
-    const iconWrap = el('div', 'site-icon');
-    if (card.icon.kind === 'image') {
-      const img = new Image();
-      img.className = 'site-icon-img';
-      img.src = card.icon.src;
-      img.alt = '';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.addEventListener('error', () => {
-        iconWrap.replaceChildren(el('span', 'site-icon-text', card.icon.text));
-      });
-      iconWrap.append(img);
-    } else {
-      iconWrap.append(el('span', 'site-icon-text', card.icon.text));
-    }
-
+    const iconWrap = createIconNode(card.icon, { wrapperClass: 'site-icon' });
     node.append(iconWrap, el('span', 'site-name', card.name));
     if (card.fallbackEnv) {
       node.title = `当前环境未配置地址，使用「${navEnvLabel(this.nav, card.fallbackEnv)}」的地址`;
@@ -939,24 +748,12 @@ class HomePlugin {
     window.open(card.url, '_blank', 'noopener,noreferrer');
   }
 
-  /* ---------------- 搜索 ---------------- */
-
-  private submitSearch(): void {
-    const url = buildSearchUrl(this.refs.searchInput.value, this.config.search);
-    if (!url) {
-      this.refs.searchInput.focus();
-      return;
-    }
-    if (this.config.search.openInNewTab) window.open(url, '_blank', 'noopener,noreferrer');
-    else window.location.assign(url);
-  }
-
   /* ---------------- 面板 ---------------- */
 
   private openPanel(mode: Exclude<PanelMode, 'closed'>): void {
     this.panel = mode;
     this.editing = { mode: 'closed' };
-    this.refs.panel.classList.remove('hidden');
+    setHidden(this.refs.panel, false);
     this.refs.editButton.classList.toggle('is-active', mode === 'edit');
     this.refs.settingsButton.classList.toggle('is-active', mode === 'settings');
     this.renderPanel();
@@ -967,7 +764,7 @@ class HomePlugin {
     if (this.panel === 'closed') return;
     this.panel = 'closed';
     this.editing = { mode: 'closed' };
-    this.refs.panel.classList.add('hidden');
+    setHidden(this.refs.panel, true);
     this.refs.editButton.classList.remove('is-active');
     this.refs.settingsButton.classList.remove('is-active');
     document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
@@ -1045,11 +842,7 @@ class HomePlugin {
     info.append(el('span', 'edit-row-name', item.name));
     const urlCount = this.nav.envs.filter((env) => Boolean(item.urls[env.id])).length;
     info.append(
-      el(
-        'span',
-        'edit-row-sub',
-        urlCount > 0 ? `${urlCount} 个环境网址` : '未配置网址',
-      ),
+      el('span', 'edit-row-sub', urlCount > 0 ? `${urlCount} 个环境网址` : '未配置网址'),
     );
     row.append(info);
 
@@ -1125,7 +918,8 @@ class HomePlugin {
     };
     for (const input of urlInputs.values()) input.addEventListener('input', refreshHints);
 
-    const errorBox = el('p', 'form-error hidden');
+    const errorBox = el('p', 'form-error');
+    setHidden(errorBox, true);
     form.append(errorBox);
 
     const actions = el('div', 'form-actions');
@@ -1149,7 +943,7 @@ class HomePlugin {
       const errors = validateItemDraft(draft);
       if (errors.length > 0) {
         errorBox.textContent = errors.join('；');
-        errorBox.classList.remove('hidden');
+        setHidden(errorBox, false);
         return;
       }
       const nextNav =
@@ -1247,72 +1041,25 @@ class HomePlugin {
 
   private buildSettingsPanel(): void {
     const body = this.refs.panelBody;
-    const { background, search, view } = this.config;
-
-    const backgroundGroup = el('section', 'settings-group');
-    backgroundGroup.append(el('h4', 'section-title', '背景'));
-    backgroundGroup.append(
-      this.selectSetting('背景类型', 'bg.type', background.type, [
-        ['theme', '跟随主题'],
-        ['gradient', '渐变'],
-        ['solid', '纯色'],
-        ['image', '图片'],
-      ]),
-      this.textSetting('渐变起始色', 'bg.gradientFrom', background.gradientFrom, '#0f172a'),
-      this.textSetting('渐变结束色', 'bg.gradientTo', background.gradientTo, '#1e293b'),
-      this.rangeSetting('渐变角度', 'bg.gradientAngle', background.gradientAngle, 0, 360, 1),
-      this.textSetting('纯色背景', 'bg.color', background.color, '#0f172a'),
-      this.textSetting('图片地址', 'bg.imageUrl', background.imageUrl, 'https://…（http/https）'),
-      this.rangeSetting('图片模糊', 'bg.blur', background.blur, 0, 40, 1),
-      this.rangeSetting('遮罩浓度', 'bg.overlay', Math.round(background.overlay * 100), 0, 100, 1),
-    );
-
-    const searchGroup = el('section', 'settings-group');
-    searchGroup.append(el('h4', 'section-title', '搜索'));
-    searchGroup.append(
-      this.selectSetting('搜索引擎', 'search.engine', search.engine, [
-        ['google', 'Google'],
-        ['bing', '必应'],
-        ['baidu', '百度'],
-        ['duckduckgo', 'DuckDuckGo'],
-        ['custom', '自定义模板'],
-      ]),
-      this.textSetting(
-        '自定义模板',
-        'search.customTemplate',
-        search.customTemplate,
-        'https://example.com/search?q={q}',
-        '需包含 {q}，否则回退到 Google。',
-      ),
-      this.textSetting('占位文字', 'search.placeholder', search.placeholder, '搜索…'),
-      this.checkboxSetting('在新标签页打开', 'search.openInNewTab', search.openInNewTab),
-    );
+    const view = this.config;
 
     const viewGroup = el('section', 'settings-group');
     viewGroup.append(el('h4', 'section-title', '视图'));
     viewGroup.append(
-      this.checkboxSetting('显示站点名称', 'view.showNames', view.showNames),
+      this.selectSetting('列数', 'view.columns', String(view.columns), [
+        ['0', '自适应'],
+        ['2', '2 列'],
+        ['3', '3 列'],
+        ['4', '4 列'],
+        ['5', '5 列'],
+        ['6', '6 列'],
+      ]),
+      this.checkboxSetting('显示名称', 'view.showNames', view.showNames),
       this.rangeSetting('图标大小', 'view.iconSize', view.iconSize, 24, 72, 2),
-      this.selectSetting(
-        '列数',
-        'view.columns',
-        String(view.columns),
-        [
-          ['0', '自适应'],
-          ['2', '2 列'],
-          ['3', '3 列'],
-          ['4', '4 列'],
-          ['5', '5 列'],
-          ['6', '6 列'],
-        ],
-      ),
-      this.checkboxSetting('显示环境切换', 'view.showEnvTabs', view.showEnvTabs),
+      this.checkboxSetting('显示环境条', 'view.showEnvTabs', view.showEnvTabs),
     );
 
-    const reset = makeButton('恢复默认外观', 'btn');
-    reset.addEventListener('click', () => void this.resetConfig());
-
-    body.append(backgroundGroup, searchGroup, viewGroup, reset);
+    body.append(viewGroup);
     this.syncSettingsValues();
   }
 
@@ -1321,22 +1068,6 @@ class HomePlugin {
     field.append(el('span', 'field-label', labelText), control);
     if (hint) field.append(el('span', 'field-hint', hint));
     return field;
-  }
-
-  private textSetting(
-    labelText: string,
-    key: string,
-    value: string,
-    placeholder = '',
-    hint = '',
-  ): HTMLLabelElement {
-    const input = el('input', 'field-input');
-    input.type = 'text';
-    input.value = value;
-    if (placeholder) input.placeholder = placeholder;
-    input.dataset.key = key;
-    input.addEventListener('change', () => this.applySettingChange(key, input.value, true));
-    return this.wrapField(labelText, input, hint);
   }
 
   private selectSetting(
@@ -1383,7 +1114,7 @@ class HomePlugin {
     input.step = String(step);
     input.value = String(value);
     input.dataset.key = key;
-    const display = el('span', 'range-value', '');
+    const display = el('span', 'range-value');
     display.dataset.keyDisplay = key;
     const updateDisplay = (): void => {
       display.textContent = this.formatRangeValue(key, Number(input.value));
@@ -1400,41 +1131,14 @@ class HomePlugin {
   }
 
   private formatRangeValue(key: string, value: number): string {
-    if (key === 'bg.gradientAngle') return `${Math.round(value)}°`;
-    if (key === 'bg.blur') return `${Math.round(value)}px`;
-    if (key === 'bg.overlay') return `${Math.round(value)}%`;
     if (key === 'view.iconSize') return `${Math.round(value)}px`;
     return String(value);
   }
 
   /** 读取设置项的当前配置值，用于同步控件状态。 */
   private settingValue(key: string): string | number | boolean {
-    const { background, search, view } = this.config;
+    const view = this.config;
     switch (key) {
-      case 'bg.type':
-        return background.type;
-      case 'bg.gradientFrom':
-        return background.gradientFrom;
-      case 'bg.gradientTo':
-        return background.gradientTo;
-      case 'bg.gradientAngle':
-        return background.gradientAngle;
-      case 'bg.color':
-        return background.color;
-      case 'bg.imageUrl':
-        return background.imageUrl;
-      case 'bg.blur':
-        return background.blur;
-      case 'bg.overlay':
-        return Math.round(background.overlay * 100);
-      case 'search.engine':
-        return search.engine;
-      case 'search.customTemplate':
-        return search.customTemplate;
-      case 'search.placeholder':
-        return search.placeholder;
-      case 'search.openInNewTab':
-        return search.openInNewTab;
       case 'view.showNames':
         return view.showNames;
       case 'view.iconSize':
@@ -1449,7 +1153,7 @@ class HomePlugin {
   }
 
   private syncSettingsValues(): void {
-    if (this.panel !== 'settings') return;
+    if (this.panel !== 'settings' || !this.refs) return;
     const controls = this.refs.panelBody.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
       '[data-key]',
     );
@@ -1472,68 +1176,6 @@ class HomePlugin {
     }
   }
 
-  /** 生成单个配置项的补丁（含完整分节，便于浅合并）。 */
-  private buildConfigPatch(key: string, value: string | number | boolean): PluginConfig {
-    const background = { ...this.config.background };
-    const search = { ...this.config.search };
-    const view = { ...this.config.view };
-    switch (key) {
-      case 'bg.type':
-        background.type = value as BackgroundType;
-        break;
-      case 'bg.gradientFrom':
-        background.gradientFrom = String(value);
-        break;
-      case 'bg.gradientTo':
-        background.gradientTo = String(value);
-        break;
-      case 'bg.gradientAngle':
-        background.gradientAngle = Number(value);
-        break;
-      case 'bg.color':
-        background.color = String(value);
-        break;
-      case 'bg.imageUrl':
-        background.imageUrl = String(value);
-        break;
-      case 'bg.blur':
-        background.blur = Number(value);
-        break;
-      case 'bg.overlay':
-        background.overlay = Number(value) / 100;
-        break;
-      case 'search.engine':
-        search.engine = value as SearchEngineId;
-        break;
-      case 'search.customTemplate':
-        search.customTemplate = String(value);
-        break;
-      case 'search.placeholder':
-        search.placeholder = String(value);
-        break;
-      case 'search.openInNewTab':
-        search.openInNewTab = Boolean(value);
-        break;
-      case 'view.showNames':
-        view.showNames = Boolean(value);
-        break;
-      case 'view.iconSize':
-        view.iconSize = Number(value);
-        break;
-      case 'view.columns':
-        view.columns = Number(value);
-        break;
-      case 'view.showEnvTabs':
-        view.showEnvTabs = Boolean(value);
-        break;
-      default:
-        return {};
-    }
-    if (key.startsWith('bg.')) return { background };
-    if (key.startsWith('search.')) return { search };
-    return { view };
-  }
-
   /**
    * 应用设置变更：先本地即时生效，再合并写入持久化。
    * 滑块拖动期间合并写入，避免频繁请求。
@@ -1543,12 +1185,27 @@ class HomePlugin {
     value: string | number | boolean,
     immediate: boolean,
   ): void {
-    const patch = this.buildConfigPatch(key, value);
-    if (Object.keys(patch).length === 0) return;
-    this.config = normalizeHomeConfig({ ...this.config, ...patch });
+    const next: ViewConfig = { ...this.config };
+    switch (key) {
+      case 'view.showNames':
+        next.showNames = Boolean(value);
+        break;
+      case 'view.iconSize':
+        next.iconSize = Number(value);
+        break;
+      case 'view.columns':
+        next.columns = Number(value);
+        break;
+      case 'view.showEnvTabs':
+        next.showEnvTabs = Boolean(value);
+        break;
+      default:
+        return;
+    }
+    this.config = normalizeViewConfig(next);
     this.applyConfig();
     this.renderNav();
-    Object.assign(this.pendingPatch, patch);
+    this.pendingPatch = { view: { ...this.config } };
     if (immediate) {
       void this.flushConfigPatch();
       return;
@@ -1571,32 +1228,8 @@ class HomePlugin {
     try {
       await this.ctx.setConfig(patch);
     } catch (error) {
-      this.ctx.log('builtin-home: 配置保存失败', error);
-      this.ctx.toast('外观设置保存失败', 'error');
-    }
-  }
-
-  private async resetConfig(): Promise<void> {
-    if (this.configTimer) {
-      clearTimeout(this.configTimer);
-      this.configTimer = null;
-    }
-    this.pendingPatch = {};
-    const defaults = createDefaultHomeConfig();
-    this.config = defaults;
-    this.applyConfig();
-    this.renderNav();
-    this.renderPanel();
-    try {
-      await this.ctx.setConfig({
-        background: { ...defaults.background },
-        search: { ...defaults.search },
-        view: { ...defaults.view },
-      });
-      this.ctx.toast('已恢复默认外观', 'info');
-    } catch (error) {
-      this.ctx.log('builtin-home: 恢复默认外观失败', error);
-      this.ctx.toast('恢复默认外观失败', 'error');
+      this.ctx.log('builtin-nav: 视图设置保存失败', error);
+      this.ctx.toast('视图设置保存失败', 'error');
     }
   }
 
@@ -1610,7 +1243,7 @@ class HomePlugin {
       return false;
     }
     try {
-      const result = await this.ctx.data.nav.write(next);
+      const result = await this.ctx.data.nav.write(cloneNavData(next));
       if (result.ok) {
         this.nav = this.ctx.data.nav.read();
         this.renderNav();
@@ -1628,7 +1261,7 @@ class HomePlugin {
       }
       return false;
     } catch (error) {
-      this.ctx.log('builtin-home: 导航写入异常', error);
+      this.ctx.log('builtin-nav: 导航写入异常', error);
       this.ctx.toast(navWriteErrorMessage({ ok: false, reason: 'network' }), 'error');
       return false;
     }
@@ -1639,12 +1272,12 @@ class HomePlugin {
 /* 模块导出                                                            */
 /* ------------------------------------------------------------------ */
 
-let instance: HomePlugin | null = null;
+let instance: NavPlugin | null = null;
 
 const plugin: PluginModule = {
   manifest,
   mount(container, ctx) {
-    instance = new HomePlugin(container, ctx);
+    instance = new NavPlugin(container, ctx);
     instance.mount();
   },
   update(ctx) {

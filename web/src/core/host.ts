@@ -17,6 +17,7 @@ import {
   cloneNavData,
   createDefaultNav,
   findBuiltin,
+  isBaseLayerPlugin,
   validateNavData,
   byteSize,
 } from '@shared';
@@ -202,6 +203,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       identifiers: [...(manifest?.identifiers ?? [])],
       state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
       hasNavWriteLock: entry.enabled && conflicts.navWriteLockHolder === entry.id,
+      baseLayer: isBaseLayerPlugin(entry.id),
       dynamicWorkArea: manifest?.dynamicWorkArea === true,
     };
     if (manifest?.description) view.description = manifest.description;
@@ -244,9 +246,14 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   private applyServerState(state: ServerState): void {
+    // 基础层插件固定在列表最底层：无论服务端返回顺序如何，装载前统一归一化。
+    const orderedPlugins = reorderPlugins(
+      state.plugins,
+      state.plugins.map((entry) => entry.id),
+    );
     this.serverState = {
       meta: { ...state.meta },
-      plugins: state.plugins.map((entry) => ({
+      plugins: orderedPlugins.map((entry) => ({
         ...entry,
         ...(entry.manifest ? { manifest: { ...entry.manifest } } : {}),
       })),
@@ -515,6 +522,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   async uninstall(pluginId: string): Promise<void> {
     const entry = this.requireEntry(pluginId);
+    // 基础层插件固定存在，只允许禁用，不允许卸载。
+    if (isBaseLayerPlugin(entry.id)) return;
     await this.removeRuntime(pluginId, 'uninstall');
     const state = await this.request(() => this.api.deletePlugin(entry.id));
     this.applyServerState(state);

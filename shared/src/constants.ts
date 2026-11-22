@@ -51,17 +51,47 @@ export interface BuiltinPluginDescriptor {
 
 export const BUILTIN_PLUGINS: readonly BuiltinPluginDescriptor[] = [
   {
-    id: 'builtin-home',
-    name: '内置主界面',
-    description: '基础背景、搜索框、导航展示与导航编辑',
-    dir: 'builtin-home',
-    entry: '/plugins/builtin-home.js',
-    file: 'builtin-home.js',
+    id: 'builtin-background',
+    name: '背景',
+    description: '绘制基础背景：跟随主题、渐变、纯色或图片',
+    dir: 'builtin-background',
+    entry: '/plugins/builtin-background.js',
+    file: 'builtin-background.js',
+  },
+  {
+    id: 'builtin-search',
+    name: '搜索',
+    description: '基础搜索框与搜索引擎配置',
+    dir: 'builtin-search',
+    entry: '/plugins/builtin-search.js',
+    file: 'builtin-search.js',
+  },
+  {
+    id: 'builtin-nav',
+    name: '导航',
+    description: '导航展示、多环境切换与基础导航编辑',
+    dir: 'builtin-nav',
+    entry: '/plugins/builtin-nav.js',
+    file: 'builtin-nav.js',
   },
 ] as const;
 
-/** 默认启用的内置插件。仅内置主界面插件默认启用，其余作为可选演示插件。 */
-export const DEFAULT_ENABLED_PLUGIN_IDS: readonly string[] = ['builtin-home'];
+/**
+ * 固定在有序列表最底层的基础插件。它们始终位于扩展插件之下，
+ * 排序只允许在基础层内部调整；扩展插件只能叠放在基础层之上。
+ */
+export const BASE_LAYER_PLUGIN_IDS = [
+  'builtin-background',
+  'builtin-search',
+  'builtin-nav',
+] as const;
+
+export function isBaseLayerPlugin(id: string): boolean {
+  return (BASE_LAYER_PLUGIN_IDS as readonly string[]).includes(id);
+}
+
+/** 默认启用的内置插件：三个基础层插件默认启用。 */
+export const DEFAULT_ENABLED_PLUGIN_IDS: readonly string[] = [...BASE_LAYER_PLUGIN_IDS];
 
 export function findBuiltin(id: string): BuiltinPluginDescriptor | undefined {
   return BUILTIN_PLUGINS.find((p) => p.id === id);
