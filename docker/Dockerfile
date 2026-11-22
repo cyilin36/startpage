@@ -17,15 +17,17 @@ ENV NODE_ENV=production \
     STATIC_DIR=/app/dist/web
 
 COPY --from=build /app/dist ./dist
-RUN addgroup -S app && adduser -S app -G app \
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN apk add --no-cache su-exec \
+    && chmod +x /usr/local/bin/entrypoint.sh \
     && mkdir -p /data \
-    && chown -R app:app /data /app
+    && chown -R node:node /data /app
 
-USER app
 EXPOSE 8787
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:8787/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["node", "dist/server.mjs"]

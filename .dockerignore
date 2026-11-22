@@ -7,5 +7,9 @@ data
 .pnpm-store
 web/public/plugins
 *.log
+tests
+**/*.test.ts
+**/test-utils.ts
+**/test-helpers.ts
 docs
 README.md

@@ -33,8 +33,8 @@ docker compose up -d --build
 
 ### 说明
 
-- 容器内以非 root 用户 `app` 运行，数据目录 `/data` 为唯一持久卷。
-- 镜像内置健康检查，探测 `/api/health`。
+- 容器入口以 root 启动，自动修正 `/data` 属主后降权为 `node` 用户（UID 1000）运行，绑定挂载无需手动 `chown`。
+- 数据目录 `/data` 为唯一持久卷；镜像内置健康检查，探测 `/api/health`。
 - 无需额外安装 Node.js 运行环境。
 
 ## 2. 单二进制
