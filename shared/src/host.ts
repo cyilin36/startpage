@@ -14,6 +14,7 @@ import type {
   SettingsPanelId,
   SnapshotKind,
   SnapshotMeta,
+  ThemeName,
 } from './types';
 
 export interface StartpageHost {
@@ -61,4 +62,9 @@ export interface StartpageHost {
   login(password: string): Promise<{ ok: boolean; error?: string }>;
   logout(): Promise<void>;
   refreshAuth(): Promise<AuthState>;
+  /** 设置或更换访问密码（未配置密码或已登录时可用）。 */
+  setPassword(password: string): Promise<{ ok: boolean; error?: string }>;
+
+  getTheme(): ThemeName;
+  setTheme(theme: ThemeName): void;
 }

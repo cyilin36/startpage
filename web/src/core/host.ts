@@ -1,0 +1,915 @@
+/**
+ * 核心宿主：`StartpageHost` 的实现。
+ *
+ * 职责：
+ * - 维护服务端状态（插件列表、私有配置、导航数据）与宿主状态快照；
+ * - 计算标识冲突与 `data.nav` 写权；
+ * - 编排插件运行时（装载 / 挂载 / 更新 / 卸载 / 降级）；
+ * - 主题、安全模式、系统层设置入口、鉴权与恢复通道。
+ *
+ * 系统层界面只依赖 `StartpageHost` 接口；插件只依赖 `PluginContext`。
+ */
+import {
+  ApiError,
+  APP_VERSION,
+  LIMITS,
+  SAFE_MODE_STORAGE_KEY,
+  cloneNavData,
+  createDefaultNav,
+  findBuiltin,
+  validateNavData,
+  byteSize,
+} from '@shared';
+import type {
+  AuthState,
+  ConflictReport,
+  GlobalConfigPackage,
+  HostState,
+  ImportMode,
+  ImportResult,
+  InstallResult,
+  NavData,
+  NavWriteResult,
+  PluginConfig,
+  PluginEntry,
+  PluginManifest,
+  PluginRuntimeView,
+  PluginUnmountReason,
+  ServerState,
+  SettingsPanelId,
+  SnapshotKind,
+  SnapshotMeta,
+  StartpageApi,
+  StartpageHost,
+  SystemLayerHandle,
+  ThemeName,
+} from '@shared';
+import { PluginEventBus } from './bus';
+import { detectConflicts, type ConflictPluginInput } from './conflicts';
+import { HttpStartpageApi } from './http';
+import { LayerStack } from './layers';
+import { createPluginLoader, type PluginLoader } from './loader';
+import { decideNavWrite } from './nav-access';
+import { movePlugin, reorderPlugins } from './order';
+import { PluginRuntime, type RuntimeEnvironment } from './runtime';
+import { resolveSafeMode, shouldLoadPlugin } from './safe-mode';
+import { ThemeController } from './theme';
+import { ToastLayer } from './toast';
+
+export type HostPhase = HostState['phase'];
+
+export interface StartpageHostOptions {
+  api: StartpageApi;
+  /** 核心挂载根节点，默认 `#app`。 */
+  root?: HTMLElement;
+  /** 覆盖存储；传 null 表示禁用持久化。默认使用 `localStorage`。 */
+  storage?: Storage | null;
+  /** 覆盖插件加载器，便于测试。 */
+  loader?: PluginLoader;
+  /** 覆盖 document，便于测试。 */
+  document?: Document;
+  /** 覆盖 fetch（用于默认插件加载器）。 */
+  fetchImpl?: typeof fetch;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error);
+}
+
+function resolveStorage(): Storage | null {
+  try {
+    return typeof globalThis.localStorage === 'undefined' ? null : globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function resolveLocationSearch(): string {
+  try {
+    return typeof globalThis.location === 'undefined' ? '' : globalThis.location.search;
+  } catch {
+    return '';
+  }
+}
+
+/** 根节点缺失时补建 `#app`，保证启动流程不会因宿主页面结构缺失而失败。 */
+function ensureRoot(documentImpl: Document): HTMLElement {
+  const existing = documentImpl.getElementById('app');
+  if (existing) return existing;
+  const root = documentImpl.createElement('div');
+  root.id = 'app';
+  documentImpl.body.appendChild(root);
+  return root;
+}
+
+export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
+  private readonly api: StartpageApi;
+  private readonly root: HTMLElement;
+  private readonly documentImpl: Document;
+  private readonly storage: Storage | null;
+  private readonly loader: PluginLoader;
+  private readonly layers: LayerStack;
+  private readonly toasts: ToastLayer;
+  private readonly theme: ThemeController;
+
+  /** 全局事件总线，插件通过 `ctx.bus` 的受控视图访问。 */
+  readonly bus = new PluginEventBus();
+
+  private readonly runtimes = new Map<string, PluginRuntime>();
+  private readonly listeners = new Set<(state: HostState) => void>();
+  private readonly navListeners = new Set<() => void>();
+
+  private serverState: ServerState | null = null;
+  private phase: HostPhase = 'booting';
+  private auth: AuthState = { required: false, authenticated: false, method: 'none' };
+  private safeMode = false;
+  private started = false;
+  private error: string | undefined;
+  private systemLayer: SystemLayerHandle | null = null;
+  private updateAllScheduled = false;
+
+  constructor(options: StartpageHostOptions) {
+    this.api = options.api;
+    this.documentImpl = options.document ?? document;
+    this.root = options.root ?? ensureRoot(this.documentImpl);
+    this.storage = options.storage === undefined ? resolveStorage() : options.storage;
+    this.theme = new ThemeController({ storage: this.storage, document: this.documentImpl });
+    // 构造即应用主题，尽量在首屏渲染前完成，避免闪烁。
+    this.theme.init();
+    this.loader = options.loader ?? createPluginLoader(options.fetchImpl);
+    this.layers = new LayerStack(this.root);
+    this.toasts = new ToastLayer(this.root, this.documentImpl);
+  }
+
+  // ---------------------------------------------------------------- 状态
+
+  getState(): HostState {
+    const conflicts = this.currentConflicts();
+    const plugins = (this.serverState?.plugins ?? []).map((entry, order) =>
+      this.toRuntimeView(entry, order, conflicts),
+    );
+    const state: HostState = {
+      phase: this.phase,
+      auth: { ...this.auth },
+      plugins,
+      conflicts,
+      safeMode: this.safeMode,
+      theme: this.theme.get(),
+      version: this.serverState?.meta.version ?? APP_VERSION,
+    };
+    if (this.error) state.error = this.error;
+    return state;
+  }
+
+  subscribe(listener: (state: HostState) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    const snapshot = this.getState();
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        console.error('[startpage] 宿主状态监听器异常', error);
+      }
+    }
+  }
+
+  private toRuntimeView(
+    entry: PluginEntry,
+    order: number,
+    conflicts: ConflictReport,
+  ): PluginRuntimeView {
+    const runtime = this.runtimes.get(entry.id);
+    const manifest: PluginManifest | undefined = runtime?.manifest ?? entry.manifest;
+    const builtin = findBuiltin(entry.id);
+    const view: PluginRuntimeView = {
+      id: entry.id,
+      name: manifest?.name ?? builtin?.name ?? entry.id,
+      version: manifest?.version ?? '0.0.0',
+      enabled: entry.enabled,
+      order,
+      source: entry.source,
+      identifiers: [...(manifest?.identifiers ?? [])],
+      state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
+      hasNavWriteLock: entry.enabled && conflicts.navWriteLockHolder === entry.id,
+      dynamicWorkArea: manifest?.dynamicWorkArea === true,
+    };
+    if (manifest?.description) view.description = manifest.description;
+    if (entry.entry) view.entry = entry.entry;
+    if (manifest?.workArea) view.workArea = manifest.workArea;
+    if (runtime?.error) view.error = { ...runtime.error };
+    return view;
+  }
+
+  private identifiersFor(entry: PluginEntry): string[] {
+    return this.runtimes.get(entry.id)?.manifest?.identifiers ?? entry.manifest?.identifiers ?? [];
+  }
+
+  private conflictInputs(): ConflictPluginInput[] {
+    return (this.serverState?.plugins ?? []).map((entry) => ({
+      id: entry.id,
+      enabled: entry.enabled,
+      identifiers: this.identifiersFor(entry),
+    }));
+  }
+
+  private currentConflicts(): ConflictReport {
+    return detectConflicts(this.conflictInputs());
+  }
+
+  private orderOf(pluginId: string): number {
+    const index = this.serverState?.plugins.findIndex((plugin) => plugin.id === pluginId) ?? -1;
+    return index < 0 ? 0 : index;
+  }
+
+  private requireState(): ServerState {
+    if (!this.serverState) throw new Error('宿主状态尚未加载');
+    return this.serverState;
+  }
+
+  private requireEntry(pluginId: string): PluginEntry {
+    const entry = this.requireState().plugins.find((plugin) => plugin.id === pluginId);
+    if (!entry) throw new Error(`插件不存在：${pluginId}`);
+    return entry;
+  }
+
+  private applyServerState(state: ServerState): void {
+    this.serverState = {
+      meta: { ...state.meta },
+      plugins: state.plugins.map((entry) => ({
+        ...entry,
+        ...(entry.manifest ? { manifest: { ...entry.manifest } } : {}),
+      })),
+      pluginConfigs: { ...state.pluginConfigs },
+      nav: cloneNavData(state.nav),
+    };
+    this.notify();
+  }
+
+  /**
+   * 统一包裹 API 调用：401 时切换登录流程并继续抛出，由调用方决定如何反馈。
+   */
+  private async request<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) this.handleUnauthorized();
+      throw error;
+    }
+  }
+
+  // ---------------------------------------------------------------- 启动与鉴权
+
+  /** 读取鉴权状态与安全模式；需要登录时 phase 进入 auth-required。 */
+  async init(): Promise<void> {
+    this.safeMode = resolveSafeMode(this.storage, resolveLocationSearch());
+    this.phase = 'booting';
+    this.error = undefined;
+    this.notify();
+    try {
+      this.auth = await this.api.authStatus();
+    } catch (error) {
+      this.phase = 'fatal';
+      this.error = `获取鉴权状态失败：${errorMessage(error)}`;
+      this.notify();
+      throw error;
+    }
+    if (this.auth.required && !this.auth.authenticated) this.phase = 'auth-required';
+    this.notify();
+  }
+
+  /** 拉取服务端状态并装载全部可运行插件，成功后 phase 进入 ready。 */
+  async start(): Promise<void> {
+    if (this.started) return;
+    this.phase = 'booting';
+    this.error = undefined;
+    this.notify();
+    try {
+      const state = await this.api.getState();
+      this.applyServerState(state);
+      await this.syncRuntimes();
+      this.started = true;
+      this.phase = 'ready';
+      this.notify();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        this.handleUnauthorized();
+      } else {
+        this.phase = 'fatal';
+        this.error = `启动失败：${errorMessage(error)}`;
+        this.notify();
+      }
+      throw error;
+    }
+  }
+
+  /** 401 统一处理入口（HTTP 客户端与主流程均可调用）。 */
+  handleUnauthorized(): void {
+    this.auth = { ...this.auth, authenticated: false };
+    if (this.phase === 'auth-required') {
+      this.notify();
+      return;
+    }
+    this.phase = 'auth-required';
+    this.started = false;
+    this.error = undefined;
+    void this.teardownRuntimes();
+    this.notify();
+  }
+
+  private async teardownRuntimes(): Promise<void> {
+    const runtimes = [...this.runtimes.values()];
+    this.runtimes.clear();
+    await Promise.allSettled(runtimes.map((runtime) => runtime.unmount('shutdown')));
+    this.layers.clear();
+    this.notify();
+  }
+
+  async login(password: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      this.auth = await this.api.login(password);
+      if (this.phase === 'auth-required') this.phase = 'booting';
+      this.error = undefined;
+      this.notify();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await this.api.logout();
+    } catch (error) {
+      console.error('[startpage] 注销请求失败', error);
+    }
+    this.started = false;
+    await this.teardownRuntimes();
+    // 以服务端鉴权状态为准：仍有密码时进入登录流程；未启用密码时直接重新装载。
+    try {
+      this.auth = await this.api.authStatus();
+    } catch {
+      this.auth = { ...this.auth, authenticated: false };
+    }
+    if (this.auth.required && !this.auth.authenticated) {
+      this.phase = 'auth-required';
+      this.notify();
+      return;
+    }
+    this.phase = 'booting';
+    this.notify();
+    try {
+      await this.start();
+    } catch {
+      // start 内部已记录失败原因（401 时进入 auth-required）。
+    }
+  }
+
+  async refreshAuth(): Promise<AuthState> {
+    this.auth = await this.request(() => this.api.authStatus());
+    if (this.auth.required && !this.auth.authenticated) {
+      if (this.phase !== 'auth-required') {
+        this.phase = 'auth-required';
+        this.started = false;
+        await this.teardownRuntimes();
+      }
+    } else if (this.phase === 'auth-required') {
+      this.phase = 'booting';
+    }
+    this.notify();
+    return this.auth;
+  }
+
+  async setPassword(password: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      await this.request(() => this.api.setPassword(password));
+      this.auth = await this.request(() => this.api.authStatus());
+      this.notify();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  // ---------------------------------------------------------------- 插件列表
+
+  async setOrder(ids: string[]): Promise<void> {
+    const state = this.requireState();
+    await this.persistPlugins(reorderPlugins(state.plugins, ids));
+  }
+
+  async move(pluginId: string, delta: -1 | 1): Promise<void> {
+    const state = this.requireState();
+    await this.persistPlugins(movePlugin(state.plugins, pluginId, delta));
+  }
+
+  private async persistPlugins(plugins: PluginEntry[]): Promise<void> {
+    const state = await this.request(() => this.api.putPlugins(plugins));
+    this.applyServerState(state);
+    if (this.started) await this.syncRuntimes();
+    this.notify();
+  }
+
+  async setEnabled(pluginId: string, enabled: boolean): Promise<void> {
+    const state = this.requireState();
+    if (!state.plugins.some((plugin) => plugin.id === pluginId)) return;
+    const plugins = state.plugins.map((plugin) =>
+      plugin.id === pluginId ? { ...plugin, enabled } : plugin,
+    );
+    await this.persistPlugins(plugins);
+  }
+
+  async reload(pluginId: string): Promise<void> {
+    const entry = this.requireEntry(pluginId);
+    this.loader.invalidate(entry.entry);
+    await this.removeRuntime(pluginId, 'reload');
+    this.notify();
+    if (this.started) await this.syncRuntimes();
+    this.notify();
+  }
+
+  async install(source: string, options: { enabled?: boolean } = {}): Promise<InstallResult> {
+    const raw = typeof source === 'string' ? source.trim() : '';
+    if (!raw) return { ok: false, error: '安装来源不能为空' };
+    try {
+      let id: string;
+      let entryUrl: string;
+      let sourceValue: string;
+      let manifest: PluginManifest | undefined;
+
+      if (raw.startsWith('builtin:')) {
+        const builtinId = raw.slice('builtin:'.length).trim();
+        const builtin = findBuiltin(builtinId);
+        if (!builtin) return { ok: false, error: `未知的内置插件：${builtinId || '（空）'}` };
+        id = builtin.id;
+        entryUrl = builtin.entry;
+        sourceValue = 'builtin';
+      } else if (/^https?:\/\//i.test(raw)) {
+        const mirror = await this.request(() => this.api.mirrorPlugin(raw));
+        if (!mirror.ok || !mirror.entry) {
+          return { ok: false, error: mirror.error ?? '插件镜像失败' };
+        }
+        const loaded = await this.loader.load(mirror.entry, { force: true });
+        id = loaded.manifest.id;
+        entryUrl = mirror.entry;
+        sourceValue = raw;
+        manifest = loaded.manifest;
+      } else if (raw.startsWith('/')) {
+        const loaded = await this.loader.load(raw, { force: true });
+        id = loaded.manifest.id;
+        entryUrl = raw;
+        sourceValue = raw;
+        manifest = loaded.manifest;
+      } else {
+        return {
+          ok: false,
+          error: '来源格式无效：仅支持 builtin:<id>、以 / 开头的同源路径或 http(s) URL',
+        };
+      }
+
+      const existing = this.requireState().plugins;
+      const previous = existing.find((plugin) => plugin.id === id);
+      const entry: PluginEntry = {
+        id,
+        enabled: options.enabled ?? previous?.enabled ?? true,
+        source: sourceValue,
+        entry: entryUrl,
+      };
+      if (manifest) entry.manifest = manifest;
+      else if (previous?.manifest) entry.manifest = previous.manifest;
+
+      const nextPlugins = [...existing.filter((plugin) => plugin.id !== id), entry];
+      const state = await this.request(() => this.api.putPlugins(nextPlugins));
+      this.applyServerState(state);
+      if (this.started) await this.syncRuntimes();
+      this.notify();
+      if (!manifest) void this.persistManifestSnapshot(id);
+      return { ok: true, id, entry: entryUrl };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  /** 首次安装后把清单元数据写回列表，便于插件缺失时展示占位。 */
+  private async persistManifestSnapshot(pluginId: string): Promise<void> {
+    const runtime = this.runtimes.get(pluginId);
+    const manifest = runtime?.manifest;
+    if (!manifest) return;
+    try {
+      const state = await this.request(() => this.api.patchPlugin(pluginId, { manifest }));
+      this.applyServerState(state);
+    } catch (error) {
+      console.warn('[startpage] 插件清单快照保存失败', error);
+    }
+  }
+
+  async uninstall(pluginId: string): Promise<void> {
+    const entry = this.requireEntry(pluginId);
+    await this.removeRuntime(pluginId, 'uninstall');
+    const state = await this.request(() => this.api.deletePlugin(entry.id));
+    this.applyServerState(state);
+    if (this.started) await this.syncRuntimes();
+    this.notify();
+  }
+
+  // ---------------------------------------------------------------- 插件私有配置
+
+  getPluginConfig(pluginId: string): PluginConfig {
+    const config = this.serverState?.pluginConfigs?.[pluginId];
+    return config ? { ...config } : {};
+  }
+
+  async setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void> {
+    const merged: PluginConfig = { ...this.getPluginConfig(pluginId), ...(patch ?? {}) };
+    if (byteSize(merged) > LIMITS.pluginConfigBytes) {
+      throw new Error(`插件配置超出大小上限（${LIMITS.pluginConfigBytes} 字节）`);
+    }
+    const state = await this.request(() => this.api.putPluginConfig(pluginId, merged));
+    this.applyServerState(state);
+    const runtime = this.runtimes.get(pluginId);
+    if (runtime?.state === 'ready') await runtime.update(this.orderOf(pluginId));
+    this.notify();
+  }
+
+  // ---------------------------------------------------------------- 导航数据
+
+  getNav(): NavData {
+    return this.serverState
+      ? cloneNavData(this.serverState.nav)
+      : cloneNavData(createDefaultNav());
+  }
+
+  /** 系统层强制写入（恢复快照、导入等场景不受插件写权限制）。 */
+  async writeNav(nav: NavData, reason?: string): Promise<{ ok: boolean; error?: string }> {
+    const validation = validateNavData(nav);
+    if (!validation.ok) {
+      return { ok: false, error: `导航数据非法：${validation.errors.join('；')}` };
+    }
+    try {
+      const response = await this.request(() =>
+        this.api.putNav(validation.value, reason ?? 'system'),
+      );
+      if (!response.ok) {
+        return { ok: false, error: response.error ?? '导航数据写入失败' };
+      }
+      this.commitNav(validation.value);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  /** 插件写入：先判定写权归属，再由持有者写入并广播。 */
+  async writeNavAs(pluginId: string, next: NavData): Promise<NavWriteResult> {
+    const holder = this.currentConflicts().navWriteLockHolder;
+    const decision = decideNavWrite(pluginId, holder, next);
+    if (!decision.ok) {
+      return decision.reason === 'no-write-lock'
+        ? { ok: false, reason: 'no-write-lock' }
+        : { ok: false, reason: 'invalid-data', message: decision.message };
+    }
+    try {
+      const response = await this.request(() =>
+        this.api.putNav(decision.nav, `plugin:${pluginId}`),
+      );
+      if (!response.ok) {
+        return {
+          ok: false,
+          reason: 'network',
+          message: response.error ?? response.details?.join('；') ?? '导航数据写入失败',
+        };
+      }
+      this.commitNav(decision.nav);
+      return response.snapshotId ? { ok: true, snapshotId: response.snapshotId } : { ok: true };
+    } catch (error) {
+      return { ok: false, reason: 'network', message: errorMessage(error) };
+    }
+  }
+
+  canWriteNav(pluginId: string): boolean {
+    return this.currentConflicts().navWriteLockHolder === pluginId;
+  }
+
+  getNavWriteLockHolder(): string | null {
+    return this.currentConflicts().navWriteLockHolder;
+  }
+
+  onNavChange(listener: () => void): () => void {
+    this.navListeners.add(listener);
+    return () => {
+      this.navListeners.delete(listener);
+    };
+  }
+
+  /** 持久化成功后提交本地状态、广播订阅者并刷新插件。 */
+  private commitNav(nav: NavData): void {
+    if (this.serverState) this.serverState.nav = cloneNavData(nav);
+    for (const listener of [...this.navListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error('[startpage] 导航订阅者异常', error);
+      }
+    }
+    this.scheduleUpdateAll();
+    this.notify();
+  }
+
+  private scheduleUpdateAll(): void {
+    if (this.updateAllScheduled) return;
+    this.updateAllScheduled = true;
+    Promise.resolve()
+      .then(async () => {
+        this.updateAllScheduled = false;
+        for (const [id, runtime] of [...this.runtimes]) {
+          if (runtime.state !== 'ready') continue;
+          try {
+            await runtime.update(this.orderOf(id));
+          } catch (error) {
+            console.error(`[startpage] 插件更新失败（${id}）`, error);
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        this.updateAllScheduled = false;
+        console.error('[startpage] 批量更新插件失败', error);
+      });
+  }
+
+  // ---------------------------------------------------------------- 快照与配置包
+
+  async listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]> {
+    return this.request(() => this.api.listSnapshots(kind));
+  }
+
+  async restoreSnapshot(id: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const state = await this.request(() => this.api.restoreSnapshot(id));
+      this.applyServerState(state);
+      if (this.started) await this.syncRuntimes();
+      await this.resumeIfFatal();
+      this.notify();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  async exportConfig(): Promise<GlobalConfigPackage> {
+    return this.request(() => this.api.exportConfig());
+  }
+
+  async importConfig(pkg: unknown, mode: ImportMode): Promise<ImportResult> {
+    try {
+      const result = await this.request(() =>
+        this.api.importConfig(pkg as GlobalConfigPackage, mode),
+      );
+      if (result.ok) {
+        const state = await this.request(() => this.api.getState());
+        this.applyServerState(state);
+        if (this.started) await this.syncRuntimes();
+        await this.resumeIfFatal();
+        this.notify();
+      }
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        mode,
+        missingPlugins: [],
+        warnings: [],
+        error: errorMessage(error),
+      };
+    }
+  }
+
+  async resetToDefault(): Promise<void> {
+    const state = await this.request(() => this.api.resetConfig());
+    this.applyServerState(state);
+    if (this.started) await this.syncRuntimes();
+    await this.resumeIfFatal();
+    this.notify();
+  }
+
+  /** fatal 状态下的一次性恢复：系统层恢复操作成功后尝试重新启动。 */
+  private async resumeIfFatal(): Promise<void> {
+    if (this.phase !== 'fatal') return;
+    this.started = false;
+    try {
+      await this.start();
+    } catch {
+      // start 内部已记录 fatal 原因。
+    }
+  }
+
+  // ---------------------------------------------------------------- 安全模式
+
+  isSafeMode(): boolean {
+    return this.safeMode;
+  }
+
+  async setSafeMode(enabled: boolean): Promise<void> {
+    this.safeMode = enabled;
+    try {
+      if (enabled) this.storage?.setItem(SAFE_MODE_STORAGE_KEY, '1');
+      else this.storage?.removeItem(SAFE_MODE_STORAGE_KEY);
+    } catch (error) {
+      console.warn('[startpage] 安全模式标记持久化失败', error);
+    }
+    this.notify();
+    if (this.started) await this.syncRuntimes();
+    this.notify();
+  }
+
+  // ---------------------------------------------------------------- 系统层与主题
+
+  openSettings(panel?: SettingsPanelId): void {
+    if (!this.systemLayer) {
+      console.warn('[startpage] 系统层尚未挂载，无法打开设置面板');
+      return;
+    }
+    try {
+      this.systemLayer.open(panel);
+    } catch (error) {
+      console.error('[startpage] 打开设置面板失败', error);
+    }
+  }
+
+  closeSettings(): void {
+    try {
+      this.systemLayer?.close();
+    } catch (error) {
+      console.error('[startpage] 关闭设置面板失败', error);
+    }
+  }
+
+  /** 启动入口挂载系统层后回填句柄，`ctx.openSettings` 才能生效。 */
+  attachSystemLayer(handle: SystemLayerHandle): void {
+    this.systemLayer = handle;
+  }
+
+  hasSystemLayer(): boolean {
+    return this.systemLayer !== null;
+  }
+
+  detachSystemLayer(): void {
+    this.systemLayer = null;
+  }
+
+  getTheme(): ThemeName {
+    return this.theme.get();
+  }
+
+  setTheme(theme: ThemeName): void {
+    this.theme.set(theme);
+    this.notify();
+  }
+
+  onThemeChange(listener: (theme: ThemeName) => void): () => void {
+    return this.theme.onChange(listener);
+  }
+
+  // ---------------------------------------------------------------- 运行时环境
+
+  getConfig(pluginId: string): PluginConfig {
+    return this.getPluginConfig(pluginId);
+  }
+
+  async saveConfig(pluginId: string, patch: PluginConfig): Promise<void> {
+    await this.setPluginConfig(pluginId, patch);
+  }
+
+  private asRuntimeEnvironment(): RuntimeEnvironment {
+    return this;
+  }
+
+  private async syncRuntimes(depth = 0): Promise<void> {
+    if (!this.serverState) return;
+    const plugins = this.serverState.plugins;
+    const active = plugins.filter((entry) => shouldLoadPlugin(entry, this.safeMode));
+    const activeIds = new Set(active.map((entry) => entry.id));
+
+    // 卸载禁用 / 安全模式过滤 / 入口变化的运行时。
+    for (const [id, runtime] of [...this.runtimes]) {
+      const entry = plugins.find((plugin) => plugin.id === id);
+      const stillActive = Boolean(entry && activeIds.has(id) && runtime.entry === entry.entry);
+      if (stillActive) continue;
+      await this.removeRuntime(id, entry && activeIds.has(id) ? 'reload' : 'disable');
+    }
+
+    const tasks: Promise<void>[] = [];
+    active.forEach((entry, order) => {
+      const existing = this.runtimes.get(entry.id);
+      if (existing) {
+        const layer = this.layers.getOrCreate(entry.id);
+        existing.attachLayer(layer);
+        tasks.push(existing.update(order));
+        return;
+      }
+      const runtime = new PluginRuntime(
+        this.asRuntimeEnvironment(),
+        entry.id,
+        entry.entry,
+        this.loader,
+      );
+      this.runtimes.set(entry.id, runtime);
+      const layer = this.layers.getOrCreate(entry.id);
+      tasks.push(runtime.loadAndMount(layer, order, { manifestHint: entry.manifest }));
+    });
+
+    this.layers.retain(activeIds);
+    this.layers.applyOrder(active.map((entry) => entry.id));
+    await Promise.allSettled(tasks);
+    this.notify();
+
+    // 装载过程中配置可能再次变化（例如快速禁用 / 排序），以当前状态为准再对齐一次。
+    if (depth < 2) {
+      const desired = this.serverState.plugins
+        .filter((entry) => shouldLoadPlugin(entry, this.safeMode))
+        .map((entry) => entry.id)
+        .sort()
+        .join('|');
+      const actual = [...this.runtimes.keys()].sort().join('|');
+      if (desired !== actual) await this.syncRuntimes(depth + 1);
+    }
+  }
+
+  private async removeRuntime(pluginId: string, reason: PluginUnmountReason): Promise<void> {
+    const runtime = this.runtimes.get(pluginId);
+    this.runtimes.delete(pluginId);
+    if (runtime) await runtime.unmount(reason);
+    this.layers.remove(pluginId);
+  }
+
+  toast(message: string, tone?: 'info' | 'warn' | 'error'): void {
+    this.toasts.show(message, tone ?? 'info');
+  }
+
+  disablePlugin(pluginId: string): void {
+    void this.setEnabled(pluginId, false).catch((error: unknown) => {
+      console.error(`[startpage] 禁用插件失败（${pluginId}）`, error);
+      this.toast(`禁用插件失败：${errorMessage(error)}`, 'error');
+    });
+  }
+
+  uninstallPlugin(pluginId: string): void {
+    void this.uninstall(pluginId).catch((error: unknown) => {
+      console.error(`[startpage] 卸载插件失败（${pluginId}）`, error);
+      this.toast(`卸载插件失败：${errorMessage(error)}`, 'error');
+    });
+  }
+
+  notifyState(): void {
+    this.notify();
+  }
+
+  // ---------------------------------------------------------------- 销毁
+
+  destroy(): void {
+    void this.teardownRuntimes();
+    this.toasts.dispose();
+    try {
+      this.systemLayer?.destroy();
+    } catch (error) {
+      console.error('[startpage] 系统层销毁失败', error);
+    }
+    this.systemLayer = null;
+    this.listeners.clear();
+    this.navListeners.clear();
+    this.bus.clear();
+  }
+}
+
+/** 创建核心宿主。 */
+export function createStartpageHost(options: StartpageHostOptions): StartpageHostRuntime {
+  return new StartpageHostRuntime(options);
+}
+
+/** 创建同源 HTTP 客户端与宿主，供启动入口一次性装配。 */
+export function createHostFromBrowser(options: {
+  root?: HTMLElement;
+  document?: Document;
+  fetchImpl?: typeof fetch;
+  storage?: Storage | null;
+} = {}): StartpageHostRuntime {
+  const api = new HttpStartpageApi({ fetchImpl: options.fetchImpl });
+  const host = new StartpageHostRuntime({
+    api,
+    ...(options.root ? { root: options.root } : {}),
+    ...(options.document ? { document: options.document } : {}),
+    ...(options.storage !== undefined ? { storage: options.storage } : {}),
+  });
+  api.setUnauthorizedHandler(() => host.handleUnauthorized());
+  return host;
+}
+

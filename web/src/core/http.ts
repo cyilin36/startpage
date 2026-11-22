@@ -1,0 +1,277 @@
+/**
+ * `StartpageApi` 的浏览器实现。
+ *
+ * 统一约定：
+ * - 所有请求 `credentials: 'same-origin'`，会话依赖同源 HttpOnly Cookie；
+ * - 请求与响应均为 JSON（除图标代理，核心不直接调用）；
+ * - 401 统一转换为 `ApiError(status=401)` 并通知宿主切换到登录流程；
+ * - 失败响应 `{ ok: false, error, details? }` 转换为携带详情的 `ApiError`。
+ */
+import { API_ROUTES, ApiError } from '@shared';
+import type {
+  AuthState,
+  GlobalConfigPackage,
+  ImportMode,
+  ImportResult,
+  MirrorResponse,
+  NavPutResponse,
+  PluginConfig,
+  PluginEntry,
+  PluginManifest,
+  ServerState,
+  SnapshotKind,
+  SnapshotMeta,
+  StartpageApi,
+} from '@shared';
+
+const JSON_HEADERS = { Accept: 'application/json' };
+const JSON_BODY_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
+
+export interface HttpStartpageApiOptions {
+  /** 覆盖 fetch，便于测试与非浏览器环境。 */
+  fetchImpl?: typeof fetch;
+  /** API 前缀覆盖，默认同源。 */
+  baseUrl?: string;
+  /** 401 回调，宿主据此进入登录流程。 */
+  onUnauthorized?: () => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error);
+}
+
+function readStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.filter((item): item is string => typeof item === 'string');
+  return items.length > 0 ? items : undefined;
+}
+
+/** 服务端状态可能是裸 `ServerState`，也可能包在 `{ ok, state }` 中。 */
+function unwrapServerState(payload: unknown): ServerState {
+  if (isRecord(payload)) {
+    if ('plugins' in payload && 'meta' in payload) return payload as unknown as ServerState;
+    if ('state' in payload) return unwrapServerState(payload.state);
+  }
+  throw new ApiError('服务端返回的状态格式异常', 200);
+}
+
+function unwrapAuth(payload: unknown): AuthState {
+  if (isRecord(payload)) {
+    if (typeof payload.required === 'boolean' && typeof payload.authenticated === 'boolean') {
+      return payload as unknown as AuthState;
+    }
+    if ('auth' in payload) return unwrapAuth(payload.auth);
+  }
+  throw new ApiError('服务端返回的鉴权状态格式异常', 200);
+}
+
+function unwrapConfigPackage(payload: unknown): GlobalConfigPackage {
+  if (isRecord(payload)) {
+    if ('plugins' in payload && 'data' in payload) return payload as unknown as GlobalConfigPackage;
+    if ('package' in payload) return unwrapConfigPackage(payload.package);
+  }
+  throw new ApiError('服务端返回的配置包格式异常', 200);
+}
+
+function normalizeImportResult(payload: unknown, mode: ImportMode): ImportResult {
+  if (isRecord(payload)) {
+    const warnings = readStringArray(payload.warnings) ?? [];
+    const missingPlugins = readStringArray(payload.missingPlugins) ?? [];
+    const result: ImportResult = {
+      ok: payload.ok === true,
+      mode: payload.mode === 'nav' || payload.mode === 'full' ? payload.mode : mode,
+      missingPlugins,
+      warnings,
+    };
+    if (typeof payload.snapshotId === 'string') result.snapshotId = payload.snapshotId;
+    if (typeof payload.error === 'string') result.error = payload.error;
+    return result;
+  }
+  return {
+    ok: false,
+    mode,
+    missingPlugins: [],
+    warnings: [],
+    error: '服务端返回的导入结果格式异常',
+  };
+}
+
+export class HttpStartpageApi implements StartpageApi {
+  private readonly fetchImpl: typeof fetch;
+  private readonly baseUrl: string;
+  private unauthorizedHandler: (() => void) | undefined;
+
+  constructor(options: HttpStartpageApiOptions = {}) {
+    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('当前环境不支持 fetch，无法创建 StartpageApi');
+    }
+    this.fetchImpl = fetchImpl.bind(globalThis) as typeof fetch;
+    this.baseUrl = options.baseUrl?.replace(/\/$/, '') ?? '';
+    this.unauthorizedHandler = options.onUnauthorized;
+  }
+
+  /** 运行期替换 401 回调（宿主构造后回填自身处理函数）。 */
+  setUnauthorizedHandler(handler: (() => void) | undefined): void {
+    this.unauthorizedHandler = handler;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const url = `${this.baseUrl}${path}`;
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        ...init,
+        credentials: 'same-origin',
+        headers: init.headers ?? JSON_HEADERS,
+      });
+    } catch (error) {
+      throw new ApiError(`网络请求失败：${errorMessage(error)}`, 0);
+    }
+
+    if (response.status === 401) {
+      this.unauthorizedHandler?.();
+      throw new ApiError('未通过鉴权，请先登录', 401);
+    }
+
+    const text = await response.text();
+    let payload: unknown;
+    if (text.trim()) {
+      try {
+        payload = JSON.parse(text) as unknown;
+      } catch {
+        throw new ApiError('服务端响应不是合法 JSON', response.status);
+      }
+    }
+
+    if (!response.ok) {
+      const record = isRecord(payload) ? payload : {};
+      const message =
+        typeof record.error === 'string' && record.error
+          ? record.error
+          : `请求失败（HTTP ${response.status}）`;
+      throw new ApiError(message, response.status, readStringArray(record.details));
+    }
+
+    return payload as T;
+  }
+
+  private jsonRequest<T>(path: string, method: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method };
+    if (body !== undefined) {
+      init.headers = JSON_BODY_HEADERS;
+      init.body = JSON.stringify(body);
+    }
+    return this.request<T>(path, init);
+  }
+
+  async authStatus(): Promise<AuthState> {
+    return unwrapAuth(await this.request<unknown>(API_ROUTES.authStatus));
+  }
+
+  async login(password: string): Promise<AuthState> {
+    return unwrapAuth(await this.jsonRequest<unknown>(API_ROUTES.authLogin, 'POST', { password }));
+  }
+
+  async logout(): Promise<void> {
+    await this.jsonRequest<unknown>(API_ROUTES.authLogout, 'POST', {});
+  }
+
+  async setPassword(password: string): Promise<void> {
+    await this.jsonRequest<unknown>(API_ROUTES.authPassword, 'POST', { password });
+  }
+
+  async getState(): Promise<ServerState> {
+    return unwrapServerState(await this.request<unknown>(API_ROUTES.state));
+  }
+
+  async putPlugins(plugins: PluginEntry[]): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.plugins, 'PUT', { plugins }),
+    );
+  }
+
+  async patchPlugin(
+    id: string,
+    patch: { enabled?: boolean; entry?: string; manifest?: PluginManifest },
+  ): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.plugin(id), 'PATCH', patch),
+    );
+  }
+
+  async deletePlugin(id: string): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.plugin(id), 'DELETE'),
+    );
+  }
+
+  async putPluginConfig(id: string, config: PluginConfig): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.pluginConfig(id), 'PUT', { config }),
+    );
+  }
+
+  async putNav(nav: unknown, reason?: string): Promise<NavPutResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.nav, 'PUT', {
+      nav,
+      ...(reason ? { reason } : {}),
+    });
+    if (isRecord(payload) && typeof payload.ok === 'boolean') {
+      return payload as unknown as NavPutResponse;
+    }
+    return { ok: true };
+  }
+
+  async mirrorPlugin(source: string): Promise<MirrorResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.pluginMirror, 'POST', { source });
+    if (isRecord(payload) && typeof payload.ok === 'boolean') {
+      return payload as unknown as MirrorResponse;
+    }
+    return { ok: false, error: '服务端返回的镜像结果格式异常' };
+  }
+
+  async listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]> {
+    const query = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+    const payload = await this.request<unknown>(`${API_ROUTES.snapshots}${query}`);
+    if (Array.isArray(payload)) return payload as SnapshotMeta[];
+    if (isRecord(payload) && Array.isArray(payload.snapshots)) {
+      return payload.snapshots as SnapshotMeta[];
+    }
+    return [];
+  }
+
+  async restoreSnapshot(id: string): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.snapshotRestore(id), 'POST', {}),
+    );
+  }
+
+  async exportConfig(): Promise<GlobalConfigPackage> {
+    return unwrapConfigPackage(await this.request<unknown>(API_ROUTES.configExport));
+  }
+
+  async importConfig(pkg: GlobalConfigPackage, mode: ImportMode): Promise<ImportResult> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.configImport, 'POST', {
+      mode,
+      package: pkg,
+    });
+    return normalizeImportResult(payload, mode);
+  }
+
+  async resetConfig(): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.configReset, 'POST', {}),
+    );
+  }
+}
+
+/** 创建默认（同源）HTTP 客户端。 */
+export function createStartpageApi(options: HttpStartpageApiOptions = {}): HttpStartpageApi {
+  return new HttpStartpageApi(options);
+}

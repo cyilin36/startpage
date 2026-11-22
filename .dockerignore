@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+.tmp
+.git
+.gitignore
+.pnpm-store
+web/public/plugins
+*.log
+docs
+README.md

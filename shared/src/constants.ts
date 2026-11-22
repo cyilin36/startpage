@@ -58,22 +58,6 @@ export const BUILTIN_PLUGINS: readonly BuiltinPluginDescriptor[] = [
     entry: '/plugins/builtin-home.js',
     file: 'builtin-home.js',
   },
-  {
-    id: 'builtin-weather',
-    name: '天气组件',
-    description: '演示用外部插件：右上角天气小组件，可覆盖在主界面上',
-    dir: 'builtin-weather',
-    entry: '/plugins/builtin-weather.js',
-    file: 'builtin-weather.js',
-  },
-  {
-    id: 'builtin-nav-editor',
-    name: '导航编辑器（演示）',
-    description: '演示用第二导航编辑器：声明 data.nav，用于验证写权独占与标识冲突提示',
-    dir: 'builtin-nav-editor',
-    entry: '/plugins/builtin-nav-editor.js',
-    file: 'builtin-nav-editor.js',
-  },
 ] as const;
 
 /** 默认启用的内置插件。仅内置主界面插件默认启用，其余作为可选演示插件。 */

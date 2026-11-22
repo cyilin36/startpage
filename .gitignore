@@ -10,3 +10,7 @@ web/public/plugins/
 coverage/
 *.tsbuildinfo
 .pnpm-store/
+*.test.ts
+tests/
+**/test-helpers.ts
+**/test-utils.ts
