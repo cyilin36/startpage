@@ -38,6 +38,10 @@ export const API_ROUTES = {
   configExport: '/api/config/export',
   configImport: '/api/config/import',
   configReset: '/api/config/reset',
+  settingsExport: '/api/settings/export',
+  settingsImport: '/api/settings/import',
+  navExport: '/api/nav/export',
+  navImport: '/api/nav/import',
   iconProxy: (url: string) => `/api/icons/proxy?url=${encodeURIComponent(url)}`,
 } as const;
 

@@ -24,6 +24,13 @@ export type NavPermission = typeof DATA_NAV_PERMISSION;
 export const SETTINGS_STYLE_PERMISSION = 'style.settings';
 export type SettingsStylePermission = typeof SETTINGS_STYLE_PERMISSION;
 
+/**
+ * 设置数据权限挂载点。它不是区域标识，而是数据权限：
+ * 挂载该权限的插件可以读取设置数据，并写入属于自身命名空间的设置项。
+ */
+export const DATA_SETTINGS_PERMISSION = 'data.settings';
+export type SettingsPermission = typeof DATA_SETTINGS_PERMISSION;
+
 export type ThemeName = 'light' | 'dark';
 
 /** 系统层设置面板标识。 */
@@ -159,7 +166,59 @@ export const NAV_SCHEMA_VERSION = 1;
 /** 插件私有配置：按插件 ID 隔离的键值映射。 */
 export type PluginConfig = Record<string, unknown>;
 
-/** 全局配置包（导入 / 导出标准结构）。 */
+/**
+ * 单个插件的设置项：`enabled` 表示该插件设置是否生效，`data` 为插件自定义内容。
+ * 只有关联插件存在且启用、且 `enabled` 为真时，该设置才生效。
+ */
+export interface PluginSettingsEntry {
+  enabled: boolean;
+  data: PluginConfig;
+}
+
+/**
+ * 设置数据文档（`data.settings` 的后端存储）。
+ *
+ * - `pluginOrder`：扩展插件的显示顺序，是排序的唯一来源（基础层不参与）。
+ * - `pluginSettings`：各插件设置项（含生效开关与自定义数据）。
+ *
+ * 访问密码不存放于此：它保留在服务端专用鉴权文件 `auth.json`，永不下发给浏览器、
+ * 不随「导出设置」导出。
+ */
+export interface SettingsData {
+  version: number;
+  pluginOrder: string[];
+  pluginSettings: Record<string, PluginSettingsEntry>;
+}
+
+export const SETTINGS_SCHEMA_VERSION = 1;
+
+/** 设置包（仅导出 / 导入 `data.settings`）。 */
+export interface SettingsPackage {
+  kind: 'settings';
+  schemaVersion: number;
+  exportedAt: string;
+  data: {
+    settings: {
+      pluginOrder: string[];
+      pluginSettings: Record<string, PluginSettingsEntry>;
+    };
+  };
+}
+
+/** 导航包（仅导出 / 导入 `data.nav`）。 */
+export interface NavPackage {
+  kind: 'nav';
+  schemaVersion: number;
+  exportedAt: string;
+  data: {
+    nav: NavData;
+  };
+}
+
+/**
+ * 全局配置包（旧版合并结构，保留用于向后兼容导入）。
+ * 新导出拆分为 `SettingsPackage` 与 `NavPackage`。
+ */
 export interface GlobalConfigPackage {
   schemaVersion: number;
   exportedAt: string;
@@ -261,7 +320,8 @@ export interface ServerState {
     version: string;
   };
   plugins: PluginEntry[];
-  pluginConfigs: Record<string, PluginConfig>;
+  /** 设置数据：插件排序与各插件设置项。 */
+  settings: SettingsData;
   nav: NavData;
 }
 

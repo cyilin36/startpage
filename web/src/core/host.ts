@@ -45,7 +45,11 @@ import type {
   SystemLayerHandle,
   ThemeName,
   SettingsStyleResult,
+  SettingsDataSnapshot,
+  PluginSettingsView,
+  SettingsWriteResult,
 } from '@shared';
+import { DATA_SETTINGS_PERMISSION } from '@shared';
 import { PluginEventBus } from './bus';
 import { detectConflicts, type ConflictPluginInput } from './conflicts';
 import { HttpStartpageApi } from './http';
@@ -128,6 +132,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private readonly runtimes = new Map<string, PluginRuntime>();
   private readonly listeners = new Set<(state: HostState) => void>();
   private readonly navListeners = new Set<() => void>();
+  private readonly settingsListeners = new Set<() => void>();
 
   private serverState: ServerState | null = null;
   private phase: HostPhase = 'booting';
@@ -272,7 +277,16 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         ...entry,
         ...(entry.manifest ? { manifest: { ...entry.manifest } } : {}),
       })),
-      pluginConfigs: { ...state.pluginConfigs },
+      settings: {
+        version: state.settings.version,
+        pluginOrder: [...state.settings.pluginOrder],
+        pluginSettings: Object.fromEntries(
+          Object.entries(state.settings.pluginSettings).map(([id, entry]) => [
+            id,
+            { enabled: entry.enabled, data: { ...entry.data } },
+          ]),
+        ),
+      },
       nav: cloneNavData(state.nav),
     };
     this.notify();
@@ -548,11 +562,12 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.notify();
   }
 
-  // ---------------------------------------------------------------- 插件私有配置
+  // ---------------------------------------------------------------- 插件设置（data.settings）
 
   getPluginConfig(pluginId: string): PluginConfig {
-    const config = this.serverState?.pluginConfigs?.[pluginId];
-    return config ? { ...config } : {};
+    const entry = this.serverState?.settings.pluginSettings[pluginId];
+    if (!entry || !entry.enabled) return {};
+    return { ...entry.data };
   }
 
   async setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void> {
@@ -562,9 +577,70 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     }
     const state = await this.request(() => this.api.putPluginConfig(pluginId, merged));
     this.applyServerState(state);
+    this.broadcastSettingsChange();
     const runtime = this.runtimes.get(pluginId);
     if (runtime?.state === 'ready') await runtime.update(this.orderOf(pluginId));
     this.notify();
+  }
+
+  /** 设置数据只读快照（不含密码）。 */
+  getSettingsData(): SettingsDataSnapshot {
+    const settings = this.serverState?.settings;
+    const pluginSettings: Record<string, PluginSettingsView> = {};
+    if (settings) {
+      for (const [id, entry] of Object.entries(settings.pluginSettings)) {
+        pluginSettings[id] = { enabled: entry.enabled, data: { ...entry.data } };
+      }
+      return { pluginOrder: [...settings.pluginOrder], pluginSettings };
+    }
+    return { pluginOrder: [], pluginSettings };
+  }
+
+  /** 自身设置项视图。 */
+  getOwnSettings(pluginId: string): PluginSettingsView {
+    const entry = this.serverState?.settings.pluginSettings[pluginId];
+    return { enabled: entry ? entry.enabled : false, data: entry ? { ...entry.data } : {} };
+  }
+
+  /** 自身设置是否生效：插件存在、插件启用、设置项启用。 */
+  isSettingsEffective(pluginId: string): boolean {
+    const state = this.serverState;
+    if (!state) return false;
+    const plugin = state.plugins.find((entry) => entry.id === pluginId);
+    const settingsEntry = state.settings.pluginSettings[pluginId];
+    return Boolean(plugin && plugin.enabled && settingsEntry && settingsEntry.enabled);
+  }
+
+  /** 插件写入自身设置数据（需 `data.settings` 权限）。 */
+  async writeOwnSettings(pluginId: string, patch: PluginConfig): Promise<SettingsWriteResult> {
+    const manifest = this.runtimes.get(pluginId)?.manifest ?? this.requireEntry(pluginId).manifest;
+    const permissions = manifest?.permissions ?? [];
+    if (!permissions.includes(DATA_SETTINGS_PERMISSION)) {
+      return { ok: false, reason: 'no-permission' };
+    }
+    try {
+      await this.setPluginConfig(pluginId, patch);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: 'network', message: errorMessage(error) };
+    }
+  }
+
+  onSettingsChange(listener: () => void): () => void {
+    this.settingsListeners.add(listener);
+    return () => {
+      this.settingsListeners.delete(listener);
+    };
+  }
+
+  private broadcastSettingsChange(): void {
+    for (const listener of [...this.settingsListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error('[startpage] 设置数据订阅者异常', error);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- 导航数据

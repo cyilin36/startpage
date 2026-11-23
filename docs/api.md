@@ -29,7 +29,7 @@
 | GET | `/api/state` | 返回完整 `ServerState` |
 | PUT | `/api/plugins` | `{ plugins }` 整体替换有序插件列表 → `ServerState` |
 | PATCH | `/api/plugins/:id` | `{ enabled?, entry?, manifest? }` → `ServerState` |
-| DELETE | `/api/plugins/:id` | 移除插件条目（不清空其私有配置） |
+| DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
 | PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件私有配置 |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
 | GET | `/api/plugins/assets/:file` | 返回已镜像的插件 JS |
@@ -39,8 +39,14 @@
 ```json
 {
   "meta": { "schemaVersion": 1, "updatedAt": "…", "version": "0.1.0" },
-  "plugins": [{ "id": "builtin-home", "enabled": true, "source": "builtin", "entry": "/plugins/builtin-home.js" }],
-  "pluginConfigs": {},
+  "plugins": [{ "id": "builtin-background", "enabled": true, "source": "builtin", "entry": "/plugins/builtin-background.js" }],
+  "settings": {
+    "version": 1,
+    "pluginOrder": [],
+    "pluginSettings": {
+      "builtin-background": { "enabled": true, "data": {} }
+    }
+  },
   "nav": { "version": 1, "activeEnv": "lan", "envs": [], "items": [] }
 }
 ```
@@ -59,6 +65,21 @@
 
 写权判定由前端核心完成，服务端只负责校验、持久化与快照，不介入顺序或冲突计算。
 
+## 设置数据与分包导出
+
+设置数据（`data.settings`）与导航数据（`data.nav`）分别导出、分别导入，互不覆盖。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/settings/export` | 生成设置包（`kind: 'settings'`），只含 `pluginOrder` 与 `pluginSettings`，**不含密码** |
+| POST | `/api/settings/import` | `{ package }` → 更新设置数据并按 `pluginOrder` 重排插件；生成导入快照 |
+| GET | `/api/nav/export` | 生成导航包（`kind: 'nav'`），只含 `data.nav` |
+| POST | `/api/nav/import` | `{ package }` → 只更新导航数据；生成导入快照 |
+
+- 密码仅保存在服务端 `auth.json`，永不下发浏览器，也不出现在任何导出包中。
+- 设置项结构为 `{ enabled, data }`；`enabled` 由用户控制，决定该插件设置是否生效。
+- 导入设置时，指向未安装插件的设置项会保留为孤立项，等待在设置页手动删除。
+
 ## 快照与配置包
 
 | 方法 | 路径 | 说明 |
@@ -66,13 +87,13 @@
 | GET | `/api/snapshots?kind=nav\|config\|import&limit=` | 快照元数据列表 |
 | GET | `/api/snapshots/:id` | `{ meta, payload }` 完整快照 |
 | POST | `/api/snapshots/:id/restore` | 回滚到该快照 → `ServerState` |
-| GET | `/api/config/export` | 生成 `GlobalConfigPackage` |
+| GET | `/api/config/export` | 生成旧版合并包 `GlobalConfigPackage`（兼容保留，建议改用分包导出） |
 | POST | `/api/config/import` | `{ mode: 'full' \| 'nav', package }` → `ImportResult` |
 | POST | `/api/config/reset` | 恢复默认主界面配置 → `ServerState` |
 
 导入语义：
 
-- `full`：整体替换插件列表、插件私有配置与导航数据；`nav`：只替换导航数据。
+- `full`：整体替换插件列表、设置数据与导航数据；`nav`：只替换导航数据。
 - 导入前自动生成 `import` 类型快照。
 - 包内插件在当前环境无法恢复时保留占位、标记缺失，不阻断其余部分。
 

@@ -9,17 +9,24 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   APP_NAME,
   LIMITS,
+  applyPluginOrder,
   buildConfigPackage,
+  buildNavPackage,
+  buildSettingsPackage,
   createDefaultState,
+  derivePluginOrder,
   ensureBaseLayerPlugins,
   isBaseLayerPlugin,
   isPlainObject,
   normalizeNavData,
   normalizePlugins,
   normalizeServerState,
+  normalizeSettingsData,
   validateConfigPackage,
   validateManifest,
   validateNavData,
+  validateNavPackage,
+  validateSettingsPackage,
 } from '@shared';
 import type {
   GlobalConfigPackage,
@@ -288,20 +295,69 @@ async function applyImport(
 
   assertNavSize(pkg.data.nav);
   const normalizedPlugins = ensureBaseLayerPlugins(normalizePlugins(nextPlugins));
-  const pluginConfigs: Record<string, PluginConfig> = {};
+  const importedConfigs: Record<string, PluginConfig> = {};
   for (const [id, config] of Object.entries(pkg.pluginConfigs)) {
     if (byteLength(config) > LIMITS.pluginConfigBytes) {
       warnings.push(`插件 ${id} 的私有配置超过体积上限，已忽略`);
       continue;
     }
-    pluginConfigs[id] = config;
+    importedConfigs[id] = config;
   }
+  const settings = normalizeSettingsData(
+    {
+      version: 1,
+      pluginOrder: derivePluginOrder(normalizedPlugins),
+      pluginSettings: Object.fromEntries(
+        Object.entries(importedConfigs).map(([id, data]) => [id, { enabled: true, data }]),
+      ),
+    },
+    undefined,
+    normalizedPlugins,
+  );
   const state = await deps.store.updateState((draft) => {
-    draft.plugins = normalizedPlugins;
-    draft.pluginConfigs = pluginConfigs;
+    draft.plugins = applyPluginOrder(normalizedPlugins, settings.pluginOrder);
+    draft.settings = settings;
     draft.nav = pkg.data.nav;
   });
   return { state, missingPlugins, warnings };
+}
+
+async function applySettingsImport(
+  deps: AppDependencies,
+  rawPackage: unknown,
+): Promise<ImportOutcome> {
+  const validation = validateSettingsPackage(rawPackage);
+  if (!validation.ok) {
+    throw new HttpError(400, '设置包校验失败', { details: validation.errors });
+  }
+  const warnings = [...validation.warnings];
+  const pkg = validation.value;
+  const state = await deps.store.updateState((draft) => {
+    const settings = normalizeSettingsData(pkg.data.settings, undefined, draft.plugins);
+    for (const [id, entry] of Object.entries(settings.pluginSettings)) {
+      if (byteLength(entry.data) > LIMITS.pluginConfigBytes) {
+        warnings.push(`插件 ${id} 的设置数据超过体积上限，已忽略`);
+        delete settings.pluginSettings[id];
+      }
+    }
+    draft.settings = settings;
+    draft.plugins = applyPluginOrder(draft.plugins, settings.pluginOrder);
+  });
+  return { state, missingPlugins: [], warnings };
+}
+
+async function applyNavImport(deps: AppDependencies, rawPackage: unknown): Promise<ImportOutcome> {
+  const validation = validateNavPackage(rawPackage);
+  if (!validation.ok) {
+    throw new HttpError(400, '导航包校验失败', { details: validation.errors });
+  }
+  const warnings = [...validation.warnings];
+  const nav = validation.value.data.nav;
+  assertNavSize(nav);
+  const state = await deps.store.updateState((draft) => {
+    draft.nav = nav;
+  });
+  return { state, missingPlugins: [], warnings };
 }
 
 async function handleImport(deps: AppDependencies, req: IncomingMessage): Promise<ImportOutcome & { snapshotId: string; mode: ImportMode }> {
@@ -471,10 +527,16 @@ async function routeRequest(
     if (method !== 'PUT') methodNotAllowed(['PUT']);
     const body = await readJsonBody(req);
     if (!isPlainObject(body)) throw new HttpError(400, '请求体必须是对象');
-    // 基础层插件始终存在、启用并固定在最底层；扩展插件保持传入顺序追加其后。
+    // 基础层插件始终存在、启用并固定在最底层；扩展插件按传入顺序写入 pluginOrder。
     const plugins = ensureBaseLayerPlugins(validatePluginsInput(body.plugins));
     const state = await store.updateState((draft) => {
-      draft.plugins = plugins;
+      const settings = normalizeSettingsData(
+        { ...draft.settings, pluginOrder: derivePluginOrder(plugins) },
+        undefined,
+        plugins,
+      );
+      draft.settings = settings;
+      draft.plugins = applyPluginOrder(plugins, settings.pluginOrder);
     });
     sendJson(res, 200, state);
     return;
@@ -500,7 +562,11 @@ async function routeRequest(
     if (!isPlainObject(body)) throw new HttpError(400, '请求体必须是对象');
     const config = parsePluginConfig(body.config);
     const state = await store.updateState((draft) => {
-      draft.pluginConfigs[id] = config;
+      const existing = draft.settings.pluginSettings[id];
+      draft.settings.pluginSettings[id] = {
+        enabled: existing ? existing.enabled : true,
+        data: config,
+      };
     });
     sendJson(res, 200, state);
     return;
@@ -513,6 +579,8 @@ async function routeRequest(
       if (isBaseLayerPlugin(id)) throw new HttpError(400, '基础层插件不可卸载');
       const state = await store.updateState((draft) => {
         draft.plugins = draft.plugins.filter((plugin) => plugin.id !== id);
+        draft.settings.pluginOrder = draft.settings.pluginOrder.filter((pluginId) => pluginId !== id);
+        delete draft.settings.pluginSettings[id];
       });
       sendJson(res, 200, state);
       return;
@@ -622,7 +690,7 @@ async function routeRequest(
       const normalized = normalizeServerState(snapshot.payload, options.version);
       state = await store.updateState((draft) => {
         draft.plugins = normalized.plugins;
-        draft.pluginConfigs = normalized.pluginConfigs;
+        draft.settings = normalized.settings;
         draft.nav = normalized.nav;
       });
     }
@@ -637,6 +705,56 @@ async function routeRequest(
     const snapshot = await store.readSnapshot(id);
     if (!snapshot) throw new HttpError(404, '快照不存在');
     sendJson(res, 200, { ok: true, meta: snapshot.meta, payload: snapshot.payload });
+    return;
+  }
+
+  if (pathname === '/api/settings/export') {
+    if (method !== 'GET') methodNotAllowed(['GET']);
+    sendJson(res, 200, buildSettingsPackage(store.getState(), new Date(nowOf(options))));
+    return;
+  }
+
+  if (pathname === '/api/nav/export') {
+    if (method !== 'GET') methodNotAllowed(['GET']);
+    sendJson(res, 200, buildNavPackage(store.getState(), new Date(nowOf(options))));
+    return;
+  }
+
+  if (pathname === '/api/settings/import') {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const body = await readJsonBody(req);
+    if (!isPlainObject(body) || !('package' in body)) {
+      throw new HttpError(400, '缺少 package 字段');
+    }
+    const snapshot = await store.writeSnapshot('import', store.getState(), '导入设置前自动快照');
+    const outcome = await applySettingsImport(deps, body.package);
+    sendJson(res, 200, {
+      ok: true,
+      mode: 'settings',
+      snapshotId: snapshot.id,
+      missingPlugins: outcome.missingPlugins,
+      warnings: outcome.warnings,
+      state: outcome.state,
+    });
+    return;
+  }
+
+  if (pathname === '/api/nav/import') {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const body = await readJsonBody(req);
+    if (!isPlainObject(body) || !('package' in body)) {
+      throw new HttpError(400, '缺少 package 字段');
+    }
+    const snapshot = await store.writeSnapshot('import', store.getState(), '导入导航前自动快照');
+    const outcome = await applyNavImport(deps, body.package);
+    sendJson(res, 200, {
+      ok: true,
+      mode: 'nav',
+      snapshotId: snapshot.id,
+      missingPlugins: outcome.missingPlugins,
+      warnings: outcome.warnings,
+      state: outcome.state,
+    });
     return;
   }
 

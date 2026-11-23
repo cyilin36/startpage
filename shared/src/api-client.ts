@@ -8,10 +8,12 @@ import type {
   GlobalConfigPackage,
   ImportMode,
   ImportResult,
+  NavPackage,
   PluginConfig,
   PluginEntry,
   PluginManifest,
   ServerState,
+  SettingsPackage,
   SnapshotKind,
   SnapshotMeta,
 } from './types';
@@ -48,4 +50,12 @@ export interface StartpageApi {
   exportConfig(): Promise<GlobalConfigPackage>;
   importConfig(pkg: GlobalConfigPackage, mode: ImportMode): Promise<ImportResult>;
   resetConfig(): Promise<ServerState>;
+  /** 导出设置数据（不含密码）。 */
+  exportSettings(): Promise<SettingsPackage>;
+  /** 导入设置数据。 */
+  importSettings(pkg: unknown): Promise<ImportResult>;
+  /** 导出导航数据。 */
+  exportNav(): Promise<NavPackage>;
+  /** 导入导航数据。 */
+  importNav(pkg: unknown): Promise<ImportResult>;
 }

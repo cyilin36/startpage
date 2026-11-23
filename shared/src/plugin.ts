@@ -35,6 +35,41 @@ export interface NavDataAccess {
   onChange(listener: () => void): () => void;
 }
 
+/** `data.settings` 受控读写接口。 */
+export interface PluginSettingsView {
+  /** 该设置项是否生效（由用户控制）。 */
+  enabled: boolean;
+  /** 插件自定义设置数据（只读快照）。 */
+  data: Readonly<PluginConfig>;
+}
+
+/** 设置数据读视图。 */
+export interface SettingsDataSnapshot {
+  pluginOrder: readonly string[];
+  pluginSettings: Readonly<Record<string, PluginSettingsView>>;
+}
+
+export type SettingsWriteResult =
+  | { ok: true }
+  | { ok: false; reason: 'no-permission' | 'network'; message?: string };
+
+/**
+ * `data.settings` 受控访问：读开放（不含密码）；写入仅限自身命名空间
+ * `pluginSettings[自身 id].data`，无法修改排序、密码或其他插件设置。
+ */
+export interface SettingsDataAccess {
+  /** 读取设置数据（只读快照）。始终可读，不依赖权限。 */
+  read(): SettingsDataSnapshot;
+  /** 读取自身设置项。 */
+  getOwn(): PluginSettingsView;
+  /** 合并写入自身设置数据。需挂载 `data.settings` 权限。 */
+  writeOwn(patch: PluginConfig): Promise<SettingsWriteResult>;
+  /** 自身设置当前是否生效（用户启用 && 插件存在 && 插件启用）。 */
+  isEffective(): boolean;
+  /** 设置数据变更订阅。 */
+  onChange(listener: () => void): () => void;
+}
+
 export interface ThemeAccess {
   get(): ThemeName;
   onChange(listener: (theme: ThemeName) => void): () => void;
@@ -67,6 +102,7 @@ export interface PluginContext {
   setConfig(patch: PluginConfig): Promise<void>;
   readonly data: {
     readonly nav: NavDataAccess;
+    readonly settings: SettingsDataAccess;
   };
   readonly bus: EventBus;
   /** 设置页样式令牌访问（需 `style.settings` 权限）。 */

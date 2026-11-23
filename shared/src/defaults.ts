@@ -3,12 +3,21 @@
  *
  * 服务端首次启动、恢复默认主界面、导入容错均使用本模块，
  * 保证前后端对同一份配置的理解一致。
+ *
+ * 排序唯一来源为 `settings.pluginOrder`：`plugins` 数组只是成员登记，
+ * 归一化后其顺序始终由基础层固定顺序 + `pluginOrder` 推导，避免双重真相。
  */
 import { BASE_LAYER_PLUGIN_IDS, BUILTIN_PLUGINS, isBaseLayerPlugin } from './constants';
 import { normalizeManifest } from './manifest';
 import { createDefaultNav, isPlainObject, normalizeNavData } from './nav';
-import { CONFIG_SCHEMA_VERSION, NAV_SCHEMA_VERSION } from './types';
-import type { PluginConfig, PluginEntry, ServerState } from './types';
+import { CONFIG_SCHEMA_VERSION, NAV_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION } from './types';
+import type {
+  PluginConfig,
+  PluginEntry,
+  PluginSettingsEntry,
+  ServerState,
+  SettingsData,
+} from './types';
 
 /** 默认有序插件列表：背景、搜索、导航三个基础层插件，固定在最底层且开箱即用。 */
 export function createDefaultPlugins(): PluginEntry[] {
@@ -22,6 +31,11 @@ export function createDefaultPlugins(): PluginEntry[] {
       entry: plugin.entry,
     } satisfies PluginEntry;
   });
+}
+
+/** 空设置数据。 */
+export function createDefaultSettings(): SettingsData {
+  return { version: SETTINGS_SCHEMA_VERSION, pluginOrder: [], pluginSettings: {} };
 }
 
 /**
@@ -47,6 +61,40 @@ export function ensureBaseLayerPlugins(plugins: readonly PluginEntry[]): PluginE
   return [...base, ...extras];
 }
 
+/** 从插件列表推导扩展插件顺序（基础层不参与）。 */
+export function derivePluginOrder(plugins: readonly PluginEntry[]): string[] {
+  return plugins.filter((plugin) => !isBaseLayerPlugin(plugin.id)).map((plugin) => plugin.id);
+}
+
+/**
+ * 按 `pluginOrder` 重排插件：基础层固定在前，扩展插件按 `order` 排列，
+ * 未在 `order` 中出现的扩展插件按原顺序追加到末尾，保证不丢失。
+ */
+export function applyPluginOrder(
+  plugins: readonly PluginEntry[],
+  order: readonly string[],
+): PluginEntry[] {
+  const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
+  const base = BASE_LAYER_PLUGIN_IDS.map((id) => byId.get(id)).filter(
+    (entry): entry is PluginEntry => Boolean(entry),
+  );
+  const extras = plugins.filter((plugin) => !isBaseLayerPlugin(plugin.id));
+  const extraById = new Map(extras.map((plugin) => [plugin.id, plugin]));
+  const ordered: PluginEntry[] = [];
+  const used = new Set<string>();
+  for (const id of order) {
+    const entry = extraById.get(id);
+    if (entry && !used.has(id)) {
+      ordered.push(entry);
+      used.add(id);
+    }
+  }
+  for (const entry of extras) {
+    if (!used.has(entry.id)) ordered.push(entry);
+  }
+  return [...base, ...ordered];
+}
+
 export function createDefaultState(version: string): ServerState {
   return {
     meta: {
@@ -55,7 +103,7 @@ export function createDefaultState(version: string): ServerState {
       version,
     },
     plugins: createDefaultPlugins(),
-    pluginConfigs: {},
+    settings: createDefaultSettings(),
     nav: createDefaultNav(),
   };
 }
@@ -100,11 +148,89 @@ export function normalizePluginConfigs(raw: unknown): Record<string, PluginConfi
   return result;
 }
 
+/** 归一化单个插件设置项；值为裸配置对象时按 `enabled: true` 兼容处理。 */
+function normalizePluginSettingsEntry(raw: unknown): PluginSettingsEntry | null {
+  if (!isPlainObject(raw)) return null;
+  if ('enabled' in raw || 'data' in raw) {
+    const enabled = raw.enabled !== false;
+    const data = isPlainObject(raw.data) ? { ...raw.data } : {};
+    return { enabled, data };
+  }
+  // 兼容旧版直接存配置对象的形式。
+  return { enabled: true, data: { ...raw } };
+}
+
+/**
+ * 归一化设置数据。
+ *
+ * - 优先读取 `rawSettings`；缺失时从旧版 `legacyPluginConfigs` 迁移（enabled 默认 true）。
+ * - `pluginOrder` 统一收敛为"现存扩展插件"的排列：保留已知顺序、丢弃未知 id、
+ *   补齐缺失的扩展插件，杜绝排序漂移。
+ * - 为所有现存插件补齐设置项（缺省 enabled=true、data={}），便于统一管理。
+ */
+export function normalizeSettingsData(
+  rawSettings: unknown,
+  legacyPluginConfigs: unknown,
+  plugins: readonly PluginEntry[],
+): SettingsData {
+  const settings = createDefaultSettings();
+  const existingIds = new Set(plugins.map((plugin) => plugin.id));
+
+  if (isPlainObject(rawSettings)) {
+    if (typeof rawSettings.version === 'number') settings.version = rawSettings.version;
+    if (Array.isArray(rawSettings.pluginOrder)) {
+      const seen = new Set<string>();
+      for (const value of rawSettings.pluginOrder) {
+        if (typeof value !== 'string') continue;
+        const id = value.trim();
+        if (!id || seen.has(id) || isBaseLayerPlugin(id)) continue;
+        seen.add(id);
+        settings.pluginOrder.push(id);
+      }
+    }
+    if (isPlainObject(rawSettings.pluginSettings)) {
+      for (const [id, value] of Object.entries(rawSettings.pluginSettings)) {
+        const entry = normalizePluginSettingsEntry(value);
+        if (entry) settings.pluginSettings[id] = entry;
+      }
+    }
+  } else if (isPlainObject(legacyPluginConfigs)) {
+    for (const [id, config] of Object.entries(normalizePluginConfigs(legacyPluginConfigs))) {
+      settings.pluginSettings[id] = { enabled: true, data: config };
+    }
+  }
+
+  // 保留孤立插件（不在当前插件列表）的设置项与排序 id：供设置页提示并手动删除，
+  // 也便于插件重新安装后恢复。生效与否由 exists/enabled 另行判定。
+  const extras = derivePluginOrder(plugins);
+  const ordered: string[] = [];
+  const seenOrder = new Set<string>();
+  for (const id of settings.pluginOrder) {
+    if (isBaseLayerPlugin(id) || seenOrder.has(id)) continue;
+    ordered.push(id);
+    seenOrder.add(id);
+  }
+  for (const id of extras) {
+    if (!seenOrder.has(id)) {
+      ordered.push(id);
+      seenOrder.add(id);
+    }
+  }
+  settings.pluginOrder = ordered;
+
+  for (const id of existingIds) {
+    if (!settings.pluginSettings[id]) settings.pluginSettings[id] = { enabled: true, data: {} };
+  }
+
+  return settings;
+}
+
 /** 归一化完整服务端状态，用于读取损坏或外部来源的配置。 */
 export function normalizeServerState(raw: unknown, version: string): ServerState {
   const fallback = createDefaultState(version);
   if (!isPlainObject(raw)) return fallback;
-  const plugins = normalizePlugins(raw.plugins);
+  const pluginsBase = ensureBaseLayerPlugins(normalizePlugins(raw.plugins));
+  const settings = normalizeSettingsData(raw.settings, raw.pluginConfigs, pluginsBase);
   const meta = isPlainObject(raw.meta) ? raw.meta : {};
   return {
     meta: {
@@ -116,8 +242,8 @@ export function normalizeServerState(raw: unknown, version: string): ServerState
           : fallback.meta.updatedAt,
       version: typeof meta.version === 'string' && meta.version ? meta.version : version,
     },
-    plugins: ensureBaseLayerPlugins(plugins),
-    pluginConfigs: normalizePluginConfigs(raw.pluginConfigs),
+    plugins: applyPluginOrder(pluginsBase, settings.pluginOrder),
+    settings,
     nav: normalizeNavData(raw.nav),
   };
 }

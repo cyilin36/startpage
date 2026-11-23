@@ -19,6 +19,9 @@ import type {
   Rect,
   SettingsPanelId,
   SettingsStyleResult,
+  SettingsDataSnapshot,
+  PluginSettingsView,
+  SettingsWriteResult,
   ThemeName,
 } from '@shared';
 import type { PluginEventBus } from './bus';
@@ -48,6 +51,11 @@ export interface RuntimeEnvironment {
   canWriteNav(pluginId: string): boolean;
   getNavWriteLockHolder(): string | null;
   onNavChange(listener: () => void): () => void;
+  getSettingsData(): SettingsDataSnapshot;
+  getOwnSettings(pluginId: string): PluginSettingsView;
+  writeOwnSettings(pluginId: string, patch: PluginConfig): Promise<SettingsWriteResult>;
+  isSettingsEffective(pluginId: string): boolean;
+  onSettingsChange(listener: () => void): () => void;
   bus: PluginEventBus;
   getTheme(): ThemeName;
   onThemeChange(listener: (theme: ThemeName) => void): () => void;
@@ -346,6 +354,17 @@ export class PluginRuntime {
           getWriteLockHolder: () => this.env.getNavWriteLockHolder(),
           onChange: (listener: () => void) => {
             const off = this.env.onNavChange(listener);
+            this.registerCleanup(off);
+            return off;
+          },
+        },
+        settings: {
+          read: () => this.env.getSettingsData(),
+          getOwn: () => this.env.getOwnSettings(pluginId),
+          writeOwn: (patch: PluginConfig) => this.env.writeOwnSettings(pluginId, patch),
+          isEffective: () => this.env.isSettingsEffective(pluginId),
+          onChange: (listener: () => void) => {
+            const off = this.env.onSettingsChange(listener);
             this.registerCleanup(off);
             return off;
           },

@@ -43,7 +43,7 @@ export default plugin;
 | `name` | 是 | 展示名称 |
 | `version` | 是 | 语义化版本 |
 | `identifiers` | 是 | 声明占用的**区域标识**数组（区域基础标识与自由标识）；`data.nav` 不可写入此处 |
-| `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`style.settings`（均为权限，不参与区域冲突检测） |
+| `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`data.settings`、`style.settings`（均为权限，不参与区域冲突检测） |
 | `workArea` | 否 | 默认工作区域建议，见下 |
 | `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
 | `description` / `author` / `icon` / `website` | 否 | 展示信息 |
@@ -115,8 +115,8 @@ interface PluginContext {
 
 ### 6.1 私有配置
 
-`ctx.config` 为该插件自己的键值映射，由服务端按插件 ID 隔离存储，随全局配置导入导出迁移。
-`ctx.setConfig(patch)` 为浅合并；写入后核心触发该插件 `update(ctx)`。
+`ctx.config` 是该插件自己的键值映射，存放在设置数据的 `pluginSettings[插件 ID].data`，由服务端按插件 ID 隔离。
+`ctx.setConfig(patch)` 为浅合并；写入后核心触发该插件 `update(ctx)`。当该插件设置项被用户关闭或插件被禁用时，`ctx.config` 视为空映射（设置不生效）。
 
 ### 6.2 权限挂载 `data.nav`
 
@@ -158,11 +158,29 @@ interface StyleAccess {
 - 令牌值按字符串校验，禁止 `url()`、`@import`、`expression()` 与控制字符等，避免任意 CSS 注入。
 - 与 `data.nav` 不同，`style.settings` 不涉及数据持久化，仅运行时生效。
 
-### 6.4 事件总线
+### 6.4 权限挂载 `data.settings`
+
+`data.settings` 是设置数据权限：插件在清单 `permissions` 中声明后，可通过 `ctx.data.settings` 读取设置数据并写入**自身命名空间**的设置项。排序（`pluginOrder`）与密码不属于插件可写范围。
+
+```ts
+interface SettingsDataAccess {
+  read(): SettingsDataSnapshot;                 // 只读快照，不含密码
+  getOwn(): { enabled: boolean; data: PluginConfig };
+  writeOwn(patch: PluginConfig): Promise<SettingsWriteResult>; // 仅自身 data
+  isEffective(): boolean;                       // 用户启用 && 插件存在 && 插件启用
+  onChange(listener: () => void): () => void;
+}
+```
+
+- 每个插件设置项为 `{ enabled, data }`；`enabled` 由用户在设置页控制，为假或插件不存在/被禁用时该设置不生效。
+- 插件只能写 `pluginSettings[自身 id].data`；无法修改排序、密码或其他插件设置。
+- 关联插件不存在的设置项作为孤立项保留，供设置页提示并手动删除。
+
+### 6.5 事件总线
 
 `ctx.bus.on(event, listener)` 与 `ctx.bus.emit(event, payload)` 是跨插件唯一的数据流转通道；插件卸载时核心自动清理其订阅。事件名建议以插件名或语义前缀命名（如 `weather:refresh`）。
 
-### 6.5 动态工作区域
+### 6.6 动态工作区域
 
 布局随内容变化的插件应调用 `ctx.reportWorkArea(rect)` 上报当前实际区域。核心做视口范围校验与节流（约 200ms），该信息只用于展示与调试，不参与静态冲突检测。
 
@@ -176,7 +194,7 @@ interface StyleAccess {
 
 ## 8. 标识与冲突
 
-- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav`、`style.settings` 属于权限，不是区域标识。
+- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav`、`data.settings`、`style.settings` 属于权限，不是区域标识。
 - **自由标识**由插件自行声明，核心不解释含义，仅做字符串相等比对。
 - 两个及以上**启用中**的插件声明同一标识即构成冲突。核心只在系统层展示提示，不阻止加载、不调整顺序。
 - `data.nav` 与 `style.settings` 的冲突提示会同时标明当前写权归属。

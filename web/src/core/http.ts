@@ -14,11 +14,13 @@ import type {
   ImportMode,
   ImportResult,
   MirrorResponse,
+  NavPackage,
   NavPutResponse,
   PluginConfig,
   PluginEntry,
   PluginManifest,
   ServerState,
+  SettingsPackage,
   SnapshotKind,
   SnapshotMeta,
   StartpageApi,
@@ -76,6 +78,22 @@ function unwrapConfigPackage(payload: unknown): GlobalConfigPackage {
     if ('package' in payload) return unwrapConfigPackage(payload.package);
   }
   throw new ApiError('服务端返回的配置包格式异常', 200);
+}
+
+function unwrapSettingsPackage(payload: unknown): SettingsPackage {
+  if (isRecord(payload) && isRecord(payload.data) && isRecord(payload.data.settings)) {
+    return payload as unknown as SettingsPackage;
+  }
+  if (isRecord(payload) && 'package' in payload) return unwrapSettingsPackage(payload.package);
+  throw new ApiError('服务端返回的设置包格式异常', 200);
+}
+
+function unwrapNavPackage(payload: unknown): NavPackage {
+  if (isRecord(payload) && isRecord(payload.data) && isRecord(payload.data.nav)) {
+    return payload as unknown as NavPackage;
+  }
+  if (isRecord(payload) && 'package' in payload) return unwrapNavPackage(payload.package);
+  throw new ApiError('服务端返回的导航包格式异常', 200);
 }
 
 function normalizeImportResult(payload: unknown, mode: ImportMode): ImportResult {
@@ -268,6 +286,28 @@ export class HttpStartpageApi implements StartpageApi {
     return unwrapServerState(
       await this.jsonRequest<unknown>(API_ROUTES.configReset, 'POST', {}),
     );
+  }
+
+  async exportSettings(): Promise<SettingsPackage> {
+    return unwrapSettingsPackage(await this.request<unknown>(API_ROUTES.settingsExport));
+  }
+
+  async importSettings(pkg: unknown): Promise<ImportResult> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.settingsImport, 'POST', {
+      package: pkg,
+    });
+    return normalizeImportResult(payload, 'full');
+  }
+
+  async exportNav(): Promise<NavPackage> {
+    return unwrapNavPackage(await this.request<unknown>(API_ROUTES.navExport));
+  }
+
+  async importNav(pkg: unknown): Promise<ImportResult> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.navImport, 'POST', {
+      package: pkg,
+    });
+    return normalizeImportResult(payload, 'nav');
   }
 }
 

@@ -26,7 +26,10 @@ export function buildConfigPackage(state: ServerState, now = new Date()): Global
       ...(plugin.manifest ? { manifest: plugin.manifest } : {}),
     })),
     pluginConfigs: Object.fromEntries(
-      Object.entries(state.pluginConfigs).map(([id, config]) => [id, { ...config }]),
+      Object.entries(state.settings.pluginSettings).map(([id, entry]) => [
+        id,
+        { ...entry.data },
+      ]),
     ),
     data: {
       nav: JSON.parse(JSON.stringify(state.nav)) as NavData,
