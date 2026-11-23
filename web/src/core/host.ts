@@ -44,6 +44,7 @@ import type {
   StartpageHost,
   SystemLayerHandle,
   ThemeName,
+  SettingsStyleResult,
 } from '@shared';
 import { PluginEventBus } from './bus';
 import { detectConflicts, type ConflictPluginInput } from './conflicts';
@@ -54,6 +55,7 @@ import { decideNavWrite } from './nav-access';
 import { movePlugin, reorderPlugins } from './order';
 import { PluginRuntime, type RuntimeEnvironment } from './runtime';
 import { resolveSafeMode, shouldLoadPlugin } from './safe-mode';
+import { SettingsStyleController } from './settings-style';
 import { ThemeController } from './theme';
 import { ToastLayer } from './toast';
 
@@ -117,6 +119,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private readonly layers: LayerStack;
   private readonly toasts: ToastLayer;
   private readonly theme: ThemeController;
+  /** 设置页样式令牌控制器（`style.settings` 权限）。 */
+  private readonly settingsStyle: SettingsStyleController;
 
   /** 全局事件总线，插件通过 `ctx.bus` 的受控视图访问。 */
   readonly bus = new PluginEventBus();
@@ -142,6 +146,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.theme = new ThemeController({ storage: this.storage, document: this.documentImpl });
     // 构造即应用主题，尽量在首屏渲染前完成，避免闪烁。
     this.theme.init();
+    this.settingsStyle = new SettingsStyleController({ document: this.documentImpl });
     this.loader = options.loader ?? createPluginLoader(options.fetchImpl);
     this.layers = new LayerStack(this.root);
     this.toasts = new ToastLayer(this.root, this.documentImpl);
@@ -175,6 +180,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   private notify(): void {
+    // 保持设置页样式令牌的写权归属与最新状态一致；持有者变化会清除旧令牌。
+    this.settingsStyle.syncHolder(this.currentConflicts().settingsStyleWriteLockHolder);
     const snapshot = this.getState();
     for (const listener of [...this.listeners]) {
       try {
@@ -204,6 +211,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       permissions: [...(manifest?.permissions ?? [])],
       state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
       hasNavWriteLock: entry.enabled && conflicts.navWriteLockHolder === entry.id,
+      hasSettingsStyleWriteLock:
+        entry.enabled && conflicts.settingsStyleWriteLockHolder === entry.id,
       baseLayer: isBaseLayerPlugin(entry.id),
       dynamicWorkArea: manifest?.dynamicWorkArea === true,
     };
@@ -621,6 +630,27 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     return this.currentConflicts().navWriteLockHolder;
   }
 
+  // ------------------------------------------------- 设置页样式令牌（style.settings）
+
+  /** 插件写入设置页样式令牌；非写权持有者被拒绝。 */
+  setSettingsStyleTokens(pluginId: string, tokens: Record<string, string>): SettingsStyleResult {
+    this.settingsStyle.syncHolder(this.currentConflicts().settingsStyleWriteLockHolder);
+    return this.settingsStyle.set(pluginId, tokens);
+  }
+
+  /** 清除插件写入的设置页样式令牌。 */
+  clearSettingsStyleTokens(pluginId: string): void {
+    this.settingsStyle.clear(pluginId);
+  }
+
+  canWriteSettingsStyle(pluginId: string): boolean {
+    return this.currentConflicts().settingsStyleWriteLockHolder === pluginId;
+  }
+
+  getSettingsStyleLockHolder(): string | null {
+    return this.currentConflicts().settingsStyleWriteLockHolder;
+  }
+
   onNavChange(listener: () => void): () => void {
     this.navListeners.add(listener);
     return () => {
@@ -865,6 +895,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     const runtime = this.runtimes.get(pluginId);
     this.runtimes.delete(pluginId);
     if (runtime) await runtime.unmount(reason);
+    // 卸载后清除该插件写入的设置页样式令牌，恢复主题默认外观。
+    this.settingsStyle.clear(pluginId);
     this.layers.remove(pluginId);
   }
 

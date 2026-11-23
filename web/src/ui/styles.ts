@@ -69,6 +69,35 @@ export const UI_STYLE_TEXT = `
   --sp-overlay: rgba(14, 20, 33, 0.52);
   --sp-radius-sm: 8px;
   --sp-focus: 0 0 0 3px color-mix(in srgb, var(--sp-accent) 40%, transparent);
+
+  /*
+   * 设置页样式令牌：默认回退到核心主题变量，外观与主题保持一致。
+   * 挂载 style.settings 权限的插件可覆盖这些变量实现换肤；核心把它们内联写入
+   * .sp-root，只影响设置页外壳，不污染插件 Shadow DOM。
+   * 注意：默认值只引用核心主题变量（--sp-card-bg/--sp-fg 等），不引用会被
+   * .sp-root 重映射的派生变量，避免自定义属性循环引用。
+   */
+  --sp-settings-surface: var(--sp-card-bg);
+  --sp-settings-surface-2: color-mix(in srgb, var(--sp-card-bg) 86%, var(--sp-fg));
+  --sp-settings-surface-3: color-mix(in srgb, var(--sp-card-bg) 74%, var(--sp-fg));
+  --sp-settings-text: var(--sp-fg);
+  --sp-settings-text-muted: var(--sp-fg-muted);
+  --sp-settings-border: var(--sp-card-border);
+  --sp-settings-accent: var(--sp-accent);
+  --sp-settings-radius: 12px;
+  --sp-settings-radius-sm: 8px;
+  --sp-settings-shadow: var(--sp-shadow);
+  --sp-settings-overlay: var(--sp-overlay);
+  --sp-settings-backdrop-blur: blur(2px);
+  --sp-settings-font: var(--sp-font);
+  --sp-settings-fab-bg: var(--sp-surface);
+  --sp-settings-fab-fg: var(--sp-fg);
+  --sp-settings-fab-size: 48px;
+  --sp-settings-fab-radius: 999px;
+  --sp-settings-tabs-bg: var(--sp-surface-2);
+  --sp-settings-tabs-width: 176px;
+  --sp-settings-dialog-width: min(960px, calc(100vw - 40px));
+  --sp-settings-dialog-height: min(700px, calc(100vh - 40px));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -127,11 +156,27 @@ export const UI_STYLE_TEXT = `
   inset: 0;
   z-index: 2147483000;
   pointer-events: none;
-  font-family: var(--sp-font);
+  font-family: var(--sp-settings-font);
   font-size: 14px;
   line-height: 1.5;
-  color: var(--sp-text);
+  color: var(--sp-settings-text);
   -webkit-font-smoothing: antialiased;
+
+  /*
+   * 把设置页内部使用的派生主题变量重映射到设置令牌，使插件换肤覆盖整个设置界面，
+   * 而无需逐条改写内部规则。默认令牌回退到核心主题变量，故默认外观不变。
+   */
+  --sp-surface: var(--sp-settings-surface);
+  --sp-surface-2: var(--sp-settings-surface-2);
+  --sp-surface-3: var(--sp-settings-surface-3);
+  --sp-text: var(--sp-settings-text);
+  --sp-text-muted: var(--sp-settings-text-muted);
+  --sp-border: var(--sp-settings-border);
+  --sp-primary: var(--sp-settings-accent);
+  --sp-primary-hover: color-mix(in srgb, var(--sp-settings-accent) 86%, var(--sp-settings-text));
+  --sp-radius: var(--sp-settings-radius);
+  --sp-radius-sm: var(--sp-settings-radius-sm);
+  --sp-focus: 0 0 0 3px color-mix(in srgb, var(--sp-settings-accent) 40%, transparent);
 }
 
 .sp-fab {
@@ -142,14 +187,14 @@ export const UI_STYLE_TEXT = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
+  width: var(--sp-settings-fab-size);
+  height: var(--sp-settings-fab-size);
   padding: 0;
   margin: 0;
-  border: 1px solid var(--sp-border);
-  border-radius: 999px;
-  background: var(--sp-surface);
-  color: var(--sp-text);
+  border: 1px solid var(--sp-settings-border);
+  border-radius: var(--sp-settings-fab-radius);
+  background: var(--sp-settings-fab-bg);
+  color: var(--sp-settings-fab-fg);
   box-shadow: 0 6px 20px rgba(16, 24, 40, 0.22);
   cursor: pointer;
   pointer-events: auto;
@@ -208,23 +253,23 @@ export const UI_STYLE_TEXT = `
 .sp-backdrop {
   position: absolute;
   inset: 0;
-  background: var(--sp-overlay);
-  backdrop-filter: blur(2px);
+  background: var(--sp-settings-overlay);
+  backdrop-filter: var(--sp-settings-backdrop-blur);
 }
 
 .sp-dialog {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(960px, calc(100vw - 40px));
-  height: min(700px, calc(100vh - 40px));
+  width: var(--sp-settings-dialog-width);
+  height: var(--sp-settings-dialog-height);
   max-height: calc(100vh - 40px);
   overflow: hidden;
-  border: 1px solid var(--sp-border);
-  border-radius: var(--sp-radius);
-  background: var(--sp-surface);
-  color: var(--sp-text);
-  box-shadow: var(--sp-shadow);
+  border: 1px solid var(--sp-settings-border);
+  border-radius: var(--sp-settings-radius);
+  background: var(--sp-settings-surface);
+  color: var(--sp-settings-text);
+  box-shadow: var(--sp-settings-shadow);
   outline: none;
 }
 
@@ -235,7 +280,7 @@ export const UI_STYLE_TEXT = `
   gap: 12px;
   flex: 0 0 auto;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--sp-border);
+  border-bottom: 1px solid var(--sp-settings-border);
 }
 
 .sp-dialog-title {
@@ -253,9 +298,9 @@ export const UI_STYLE_TEXT = `
   height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--sp-radius-sm);
+  border-radius: var(--sp-settings-radius-sm);
   background: transparent;
-  color: var(--sp-text-muted);
+  color: var(--sp-settings-text-muted);
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
@@ -279,21 +324,21 @@ export const UI_STYLE_TEXT = `
 
 .sp-tabs {
   display: flex;
-  flex: 0 0 176px;
+  flex: 0 0 var(--sp-settings-tabs-width);
   flex-direction: column;
   gap: 4px;
   padding: 14px 10px;
   overflow-y: auto;
-  border-right: 1px solid var(--sp-border);
-  background: var(--sp-surface-2);
+  border-right: 1px solid var(--sp-settings-border);
+  background: var(--sp-settings-tabs-bg);
 }
 
 .sp-tab {
   padding: 9px 12px;
   border: 1px solid transparent;
-  border-radius: var(--sp-radius-sm);
+  border-radius: var(--sp-settings-radius-sm);
   background: transparent;
-  color: var(--sp-text-muted);
+  color: var(--sp-settings-text-muted);
   font: inherit;
   font-size: 14px;
   text-align: left;
@@ -301,14 +346,14 @@ export const UI_STYLE_TEXT = `
 }
 
 .sp-tab:hover {
-  background: var(--sp-surface-3);
-  color: var(--sp-text);
+  background: var(--sp-settings-surface-3);
+  color: var(--sp-settings-text);
 }
 
 .sp-tab[aria-selected="true"] {
-  background: var(--sp-surface);
-  border-color: var(--sp-border);
-  color: var(--sp-text);
+  background: var(--sp-settings-surface);
+  border-color: var(--sp-settings-border);
+  color: var(--sp-settings-text);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(16, 24, 40, 0.08);
 }
@@ -356,7 +401,7 @@ export const UI_STYLE_TEXT = `
 .sp-section {
   margin-top: 22px;
   padding-top: 18px;
-  border-top: 1px solid var(--sp-border);
+  border-top: 1px solid var(--sp-settings-border);
 }
 
 .sp-section-flat {
@@ -1166,7 +1211,7 @@ export const UI_STYLE_TEXT = `
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: var(--sp-overlay);
+  background: var(--sp-settings-overlay);
 }
 
 .sp-confirm {
@@ -1176,7 +1221,7 @@ export const UI_STYLE_TEXT = `
   border-radius: var(--sp-radius);
   background: var(--sp-surface);
   color: var(--sp-text);
-  box-shadow: var(--sp-shadow);
+  box-shadow: var(--sp-settings-shadow);
   outline: none;
 }
 

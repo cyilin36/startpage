@@ -21,7 +21,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-panel-desc',
-      '启用中的多个插件声明同一区域标识时在此提示；`data.nav` 属于权限挂载，按最后加载者独占写权。',
+      '启用中的多个插件声明同一区域标识时在此提示；`data.nav` 与 `style.settings` 属于权限挂载，按最后加载者独占写权。',
     ),
   );
   head.append(headText);
@@ -32,6 +32,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
   function refresh(state: HostState): void {
     body.replaceChildren();
     const { conflicts, navMounters, navWriteLockHolder } = state.conflicts;
+    const { settingsStyleMounters, settingsStyleWriteLockHolder } = state.conflicts;
 
     if (conflicts.length === 0) {
       const empty = el('div', 'sp-empty', '未检测到标识冲突。');
@@ -102,6 +103,44 @@ export function createConflictsPanel(ctx: UiContext): Panel {
     }
 
     body.appendChild(permissionSection);
+
+    const styleSection = el('section', 'sp-section');
+    styleSection.dataset.role = 'settings-style-write-lock';
+    styleSection.appendChild(el('h4', 'sp-section-title', 'style.settings 权限挂载'));
+    styleSection.appendChild(
+      el(
+        'p',
+        'sp-section-desc',
+        'style.settings 允许插件覆盖设置页样式令牌，写入权由最后加载的挂载者独占，仅影响外观。',
+      ),
+    );
+
+    if (settingsStyleMounters.length === 0) {
+      styleSection.appendChild(
+        el('p', 'sp-nav-owner sp-muted', '当前没有启用插件挂载 style.settings。'),
+      );
+    } else {
+      const styleHolder = el('p', 'sp-nav-owner');
+      styleHolder.append(
+        document.createTextNode('当前写权持有者：'),
+        el(
+          'strong',
+          undefined,
+          pluginName(state.plugins, settingsStyleWriteLockHolder ?? ''),
+        ),
+        document.createTextNode(`（${settingsStyleWriteLockHolder ?? ''}）`),
+      );
+      styleSection.appendChild(styleHolder);
+
+      const styleMounters = el('p', 'sp-nav-claimants');
+      styleMounters.textContent = `已挂载 style.settings 的启用插件（按顺序）：${settingsStyleMounters
+        .map((id) => pluginName(state.plugins, id))
+        .join('、')}。排序最靠后者持有写权。`;
+      styleSection.appendChild(styleMounters);
+    }
+
+    body.appendChild(styleSection);
+
     body.appendChild(
       el(
         'p',

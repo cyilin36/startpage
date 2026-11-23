@@ -1,4 +1,4 @@
-import { BASE_IDENTIFIERS, DATA_NAV_PERMISSION } from './types';
+import { BASE_IDENTIFIERS, DATA_NAV_PERMISSION, SETTINGS_STYLE_PERMISSION } from './types';
 import type { BaseIdentifier, PluginManifest, WorkAreaAnchor, WorkAreaSpec } from './types';
 import { isPlainObject } from './nav';
 
@@ -77,6 +77,12 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
       const value = entry.trim();
       if (value === DATA_NAV_PERMISSION) {
         errors.push(`identifiers 不能包含 ${DATA_NAV_PERMISSION}：它是权限，请写入 permissions`);
+        return;
+      }
+      if (value === SETTINGS_STYLE_PERMISSION) {
+        errors.push(
+          `identifiers 不能包含 ${SETTINGS_STYLE_PERMISSION}：它是权限，请写入 permissions`,
+        );
         return;
       }
       if (seen.has(value)) return;

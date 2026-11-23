@@ -16,6 +16,14 @@ export type BaseIdentifier = (typeof BASE_IDENTIFIERS)[number];
 export const DATA_NAV_PERMISSION = 'data.nav';
 export type NavPermission = typeof DATA_NAV_PERMISSION;
 
+/**
+ * 设置页样式令牌权限挂载点。它不是区域标识，而是样式权限：
+ * 挂载该权限的插件可以通过 `ctx.style.setSettingsTokens` 覆盖设置页样式令牌，
+ * 写权由启用且挂载该权限的插件中最后加载者独占。
+ */
+export const SETTINGS_STYLE_PERMISSION = 'style.settings';
+export type SettingsStylePermission = typeof SETTINGS_STYLE_PERMISSION;
+
 export type ThemeName = 'light' | 'dark';
 
 /** 系统层设置面板标识。 */
@@ -115,6 +123,8 @@ export interface PluginRuntimeView {
   error?: { message: string; at: number };
   /** 是否持有 `data.nav` 实际写入权。 */
   hasNavWriteLock: boolean;
+  /** 是否持有 `style.settings` 实际写入权。 */
+  hasSettingsStyleWriteLock: boolean;
   /** 是否为固定在列表最底层的基础插件。 */
   baseLayer: boolean;
   dynamicWorkArea: boolean;
@@ -202,6 +212,10 @@ export interface ConflictReport {
   navMounters: string[];
   /** 最后一个启用挂载者，持有实际写入权；无挂载者为 null。 */
   navWriteLockHolder: string | null;
+  /** 所有启用且挂载 `style.settings` 权限的插件 ID，按列表顺序。 */
+  settingsStyleMounters: string[];
+  /** 最后一个启用挂载者，持有设置页样式写权；无挂载者为 null。 */
+  settingsStyleWriteLockHolder: string | null;
 }
 
 export interface AuthState {

@@ -13,6 +13,7 @@ import type {
   SettingsPanelId,
   ThemeName,
 } from './types';
+import type { SettingsStyleResult } from './settings-style';
 
 /** 跨插件事件总线。核心在插件卸载时自动清理其订阅。 */
 export interface EventBus {
@@ -39,6 +40,21 @@ export interface ThemeAccess {
   onChange(listener: (theme: ThemeName) => void): () => void;
 }
 
+/**
+ * 设置页样式令牌访问接口。仅挂载 `style.settings` 权限且持有写权的插件可用。
+ * 令牌为受控白名单（见 `SETTINGS_TOKENS`），只能覆盖设置页外观，不能触碰其 DOM 结构。
+ */
+export interface StyleAccess {
+  /** 覆盖设置页样式令牌。非写权持有者返回 `no-write-lock`。 */
+  setSettingsTokens(tokens: Record<string, string>): SettingsStyleResult;
+  /** 清除本插件已写入的令牌，恢复主题默认外观。 */
+  clearSettingsTokens(): void;
+  /** 当前插件是否持有设置页样式写权。 */
+  canWrite(): boolean;
+  /** 当前写权持有者插件 ID。 */
+  getWriteLockHolder(): string | null;
+}
+
 /** 核心提供给插件的受控上下文。每次生命周期调用都会传入。 */
 export interface PluginContext {
   readonly pluginId: string;
@@ -53,6 +69,8 @@ export interface PluginContext {
     readonly nav: NavDataAccess;
   };
   readonly bus: EventBus;
+  /** 设置页样式令牌访问（需 `style.settings` 权限）。 */
+  readonly style: StyleAccess;
   /**
    * 上报动态工作区域。核心做基础视口校验与节流，仅用于展示与调试，
    * 不参与静态冲突检测。传 null 表示清除。

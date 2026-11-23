@@ -18,6 +18,7 @@ import type {
   PluginUnmountReason,
   Rect,
   SettingsPanelId,
+  SettingsStyleResult,
   ThemeName,
 } from '@shared';
 import type { PluginEventBus } from './bus';
@@ -50,6 +51,10 @@ export interface RuntimeEnvironment {
   bus: PluginEventBus;
   getTheme(): ThemeName;
   onThemeChange(listener: (theme: ThemeName) => void): () => void;
+  setSettingsStyleTokens(pluginId: string, tokens: Record<string, string>): SettingsStyleResult;
+  clearSettingsStyleTokens(pluginId: string): void;
+  canWriteSettingsStyle(pluginId: string): boolean;
+  getSettingsStyleLockHolder(): string | null;
   openSettings(panel?: SettingsPanelId): void;
   toast(message: string, tone?: 'info' | 'warn' | 'error'): void;
   disablePlugin(pluginId: string): void;
@@ -347,6 +352,13 @@ export class PluginRuntime {
         },
       },
       bus,
+      style: {
+        setSettingsTokens: (tokens: Record<string, string>) =>
+          this.env.setSettingsStyleTokens(pluginId, tokens),
+        clearSettingsTokens: () => this.env.clearSettingsStyleTokens(pluginId),
+        canWrite: () => this.env.canWriteSettingsStyle(pluginId),
+        getWriteLockHolder: () => this.env.getSettingsStyleLockHolder(),
+      },
       reportWorkArea: (rect: Rect | null) => this.reportWorkArea(rect),
       theme: {
         get: () => this.env.getTheme(),

@@ -8,7 +8,7 @@
  * - 基础标识由 `isBaseIdentifier` 标记；
  * - 启用且声明 `data.nav` 的插件按列表顺序排队，最后一个持有写入权。
  */
-import { DATA_NAV_PERMISSION, isBaseIdentifier } from '@shared';
+import { DATA_NAV_PERMISSION, SETTINGS_STYLE_PERMISSION, isBaseIdentifier } from '@shared';
 import type { ConflictReport, IdentifierConflict } from '@shared';
 
 /** 冲突检测所需的最小插件信息，便于核心运行时与单元测试复用。 */
@@ -42,6 +42,11 @@ export function mountsNavPermission(plugin: ConflictPluginInput): boolean {
   return normalizeIdentifiers(plugin.identifiers).includes(DATA_NAV_PERMISSION);
 }
 
+/** 插件是否挂载了 `style.settings` 权限。 */
+export function mountsSettingsStylePermission(plugin: ConflictPluginInput): boolean {
+  return normalizeIdentifiers(plugin.permissions).includes(SETTINGS_STYLE_PERMISSION);
+}
+
 /** 区域标识：剔除历史数据中误写入 identifiers 的 `data.nav`。 */
 function areaIdentifiers(plugin: ConflictPluginInput): string[] {
   return normalizeIdentifiers(plugin.identifiers).filter(
@@ -49,14 +54,16 @@ function areaIdentifiers(plugin: ConflictPluginInput): string[] {
   );
 }
 
-/** 计算启用插件的区域标识冲突与 `data.nav` 权限写权归属。 */
+/** 计算启用插件的区域标识冲突、`data.nav` 与 `style.settings` 权限写权归属。 */
 export function detectConflicts(plugins: readonly ConflictPluginInput[]): ConflictReport {
   const identifierOwners = new Map<string, string[]>();
   const navMounters: string[] = [];
+  const settingsStyleMounters: string[] = [];
 
   for (const plugin of plugins) {
     if (!plugin.enabled) continue;
     if (mountsNavPermission(plugin)) navMounters.push(plugin.id);
+    if (mountsSettingsStylePermission(plugin)) settingsStyleMounters.push(plugin.id);
     for (const identifier of areaIdentifiers(plugin)) {
       const owners = identifierOwners.get(identifier);
       if (owners) owners.push(plugin.id);
@@ -74,6 +81,11 @@ export function detectConflicts(plugins: readonly ConflictPluginInput[]): Confli
     conflicts,
     navMounters,
     navWriteLockHolder: navMounters.length > 0 ? navMounters[navMounters.length - 1] : null,
+    settingsStyleMounters,
+    settingsStyleWriteLockHolder:
+      settingsStyleMounters.length > 0
+        ? settingsStyleMounters[settingsStyleMounters.length - 1]
+        : null,
   };
 }
 
@@ -88,4 +100,19 @@ export function navMounters(plugins: readonly ConflictPluginInput[]): string[] {
   return plugins
     .filter((plugin) => plugin.enabled && mountsNavPermission(plugin))
     .map((plugin) => plugin.id);
+}
+
+/** 列出启用且挂载 `style.settings` 权限的插件 ID（按列表顺序）。 */
+export function settingsStyleMounters(plugins: readonly ConflictPluginInput[]): string[] {
+  return plugins
+    .filter((plugin) => plugin.enabled && mountsSettingsStylePermission(plugin))
+    .map((plugin) => plugin.id);
+}
+
+/** 直接计算 `style.settings` 写权持有者；无启用挂载者时为 null。 */
+export function settingsStyleWriteLockHolder(
+  plugins: readonly ConflictPluginInput[],
+): string | null {
+  const mounters = settingsStyleMounters(plugins);
+  return mounters.length > 0 ? mounters[mounters.length - 1] : null;
 }

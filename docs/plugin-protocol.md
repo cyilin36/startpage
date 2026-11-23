@@ -43,7 +43,7 @@ export default plugin;
 | `name` | 是 | 展示名称 |
 | `version` | 是 | 语义化版本 |
 | `identifiers` | 是 | 声明占用的**区域标识**数组（区域基础标识与自由标识）；`data.nav` 不可写入此处 |
-| `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`（导航数据读写权限，不参与区域冲突检测） |
+| `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`style.settings`（均为权限，不参与区域冲突检测） |
 | `workArea` | 否 | 默认工作区域建议，见下 |
 | `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
 | `description` / `author` / `icon` / `website` | 否 | 展示信息 |
@@ -139,11 +139,30 @@ interface NavDataAccess {
 
 导航数据结构、多环境回退与图标规则见 [`architecture.md`](./architecture.md#导航数据)。
 
-### 6.3 事件总线
+### 6.3 权限挂载 `style.settings`
+
+`style.settings` 是设置页**样式令牌**权限：插件在清单 `permissions` 中声明后，可通过 `ctx.style` 覆盖设置页外壳的外观变量。它只影响设置页外壳的视觉，不改变其结构与内容。
+
+```ts
+interface StyleAccess {
+  setSettingsTokens(tokens: Record<string, string>): SettingsStyleResult; // 仅写权持有者可用
+  clearSettingsTokens(): void;
+  canWrite(): boolean;
+  getWriteLockHolder(): string | null;
+}
+```
+
+- 写权由**启用且声明 `style.settings`** 的插件中列表顺序最靠后者独占；其余返回 `{ ok: false, reason: 'no-write-lock' }`。
+- 令牌是一份受控白名单（见 `SETTINGS_TOKENS`），如 `--sp-settings-surface`、`--sp-settings-radius`、`--sp-settings-shadow`；未列出的变量一律拒绝，返回 `{ ok: false, reason: 'invalid-token' }`。
+- 令牌以内联 CSS 自定义属性写入设置页外壳根节点，默认回退到主题变量；插件卸载或写权转移时自动清除，恢复主题默认外观。
+- 令牌值按字符串校验，禁止 `url()`、`@import`、`expression()` 与控制字符等，避免任意 CSS 注入。
+- 与 `data.nav` 不同，`style.settings` 不涉及数据持久化，仅运行时生效。
+
+### 6.4 事件总线
 
 `ctx.bus.on(event, listener)` 与 `ctx.bus.emit(event, payload)` 是跨插件唯一的数据流转通道；插件卸载时核心自动清理其订阅。事件名建议以插件名或语义前缀命名（如 `weather:refresh`）。
 
-### 6.4 动态工作区域
+### 6.5 动态工作区域
 
 布局随内容变化的插件应调用 `ctx.reportWorkArea(rect)` 上报当前实际区域。核心做视口范围校验与节流（约 200ms），该信息只用于展示与调试，不参与静态冲突检测。
 
@@ -157,10 +176,10 @@ interface NavDataAccess {
 
 ## 8. 标识与冲突
 
-- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav` 属于权限，不是区域标识。
+- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav`、`style.settings` 属于权限，不是区域标识。
 - **自由标识**由插件自行声明，核心不解释含义，仅做字符串相等比对。
 - 两个及以上**启用中**的插件声明同一标识即构成冲突。核心只在系统层展示提示，不阻止加载、不调整顺序。
-- `data.nav` 冲突提示会同时标明当前写权归属。
+- `data.nav` 与 `style.settings` 的冲突提示会同时标明当前写权归属。
 
 ## 9. 错误与容错
 
