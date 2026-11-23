@@ -5,7 +5,7 @@
  * 基础层插件（`BASE_LAYER_PLUGIN_IDS`）固定位于列表最底层，扩展插件只能叠放
  * 在其上：基础层内部可调整相对顺序，但任何插件都不能跨越基础层边界。
  */
-import { isBaseLayerPlugin } from '@shared';
+import { BASE_LAYER_PLUGIN_IDS, isBaseLayerPlugin } from '@shared';
 import type { PluginEntry } from '@shared';
 
 /** 该 ID 是否为固定底层的基础层插件。 */
@@ -13,9 +13,10 @@ export function isBaseLayer(id: string): boolean {
   return isBaseLayerPlugin(id);
 }
 
-/** 保证基础层插件排在扩展插件之前，并保持各自原有相对顺序。 */
+/** 基础层插件按固定顺序（背景→搜索→导航）排在扩展插件之前；扩展插件保持原有相对顺序。 */
 export function ensureBaseLayerFirst(ids: readonly string[]): string[] {
-  const base = ids.filter((id) => isBaseLayer(id));
+  const present = new Set(ids);
+  const base = BASE_LAYER_PLUGIN_IDS.filter((id) => present.has(id));
   const rest = ids.filter((id) => !isBaseLayer(id));
   return [...base, ...rest];
 }

@@ -1,4 +1,4 @@
-import { BASE_IDENTIFIERS } from './types';
+import { BASE_IDENTIFIERS, DATA_NAV_PERMISSION } from './types';
 import type { BaseIdentifier, PluginManifest, WorkAreaAnchor, WorkAreaSpec } from './types';
 import { isPlainObject } from './nav';
 
@@ -75,10 +75,35 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
         return;
       }
       const value = entry.trim();
+      if (value === DATA_NAV_PERMISSION) {
+        errors.push(`identifiers 不能包含 ${DATA_NAV_PERMISSION}：它是权限，请写入 permissions`);
+        return;
+      }
       if (seen.has(value)) return;
       seen.add(value);
       identifiers.push(value);
     });
+  }
+
+  const permissions: string[] = [];
+  if (raw.permissions !== undefined) {
+    if (!Array.isArray(raw.permissions)) {
+      errors.push('permissions 必须是数组');
+    } else if (raw.permissions.length > 64) {
+      errors.push('permissions 最多 64 项');
+    } else {
+      const seenPermissions = new Set<string>();
+      raw.permissions.forEach((entry, index) => {
+        if (typeof entry !== 'string' || !IDENTIFIER_PATTERN.test(entry.trim())) {
+          errors.push(`permissions[${index}] 必须是非空且不含空白的权限名`);
+          return;
+        }
+        const value = entry.trim();
+        if (seenPermissions.has(value)) return;
+        seenPermissions.add(value);
+        permissions.push(value);
+      });
+    }
   }
 
   const workArea = validateWorkArea(raw.workArea, errors);
@@ -97,6 +122,7 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
     name,
     version,
     identifiers,
+    ...(permissions.length > 0 ? { permissions } : {}),
     ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
     ...(typeof raw.author === 'string' ? { author: raw.author } : {}),
     ...(typeof raw.icon === 'string' ? { icon: raw.icon } : {}),

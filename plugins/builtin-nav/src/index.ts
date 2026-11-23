@@ -47,7 +47,8 @@ const manifest: PluginManifest = {
   name: '导航',
   version: '1.0.0',
   description: '导航展示、多环境切换与基础导航编辑',
-  identifiers: ['nav', 'data.nav'],
+  identifiers: ['nav'],
+  permissions: ['data.nav'],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
 };

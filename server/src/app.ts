@@ -11,6 +11,8 @@ import {
   LIMITS,
   buildConfigPackage,
   createDefaultState,
+  ensureBaseLayerPlugins,
+  isBaseLayerPlugin,
   isPlainObject,
   normalizeNavData,
   normalizePlugins,
@@ -285,7 +287,7 @@ async function applyImport(
   }
 
   assertNavSize(pkg.data.nav);
-  const normalizedPlugins = normalizePlugins(nextPlugins);
+  const normalizedPlugins = ensureBaseLayerPlugins(normalizePlugins(nextPlugins));
   const pluginConfigs: Record<string, PluginConfig> = {};
   for (const [id, config] of Object.entries(pkg.pluginConfigs)) {
     if (byteLength(config) > LIMITS.pluginConfigBytes) {
@@ -469,7 +471,8 @@ async function routeRequest(
     if (method !== 'PUT') methodNotAllowed(['PUT']);
     const body = await readJsonBody(req);
     if (!isPlainObject(body)) throw new HttpError(400, '请求体必须是对象');
-    const plugins = validatePluginsInput(body.plugins);
+    // 基础层插件始终存在、启用并固定在最底层；扩展插件保持传入顺序追加其后。
+    const plugins = ensureBaseLayerPlugins(validatePluginsInput(body.plugins));
     const state = await store.updateState((draft) => {
       draft.plugins = plugins;
     });
@@ -507,6 +510,7 @@ async function routeRequest(
   if (pluginItemMatch) {
     const id = requirePluginId(pluginItemMatch[1] ?? '');
     if (method === 'DELETE') {
+      if (isBaseLayerPlugin(id)) throw new HttpError(400, '基础层插件不可卸载');
       const state = await store.updateState((draft) => {
         draft.plugins = draft.plugins.filter((plugin) => plugin.id !== id);
       });
@@ -522,6 +526,8 @@ async function routeRequest(
       const state = await store.updateState((draft) => {
         const target = draft.plugins.findIndex((plugin) => plugin.id === id);
         if (target >= 0) draft.plugins[target] = patched;
+        // 基础层不变式：强制启用并回归固定顺序（忽略禁用请求）。
+        draft.plugins = ensureBaseLayerPlugins(draft.plugins);
       });
       sendJson(res, 200, state);
       return;

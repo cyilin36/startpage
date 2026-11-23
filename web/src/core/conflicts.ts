@@ -8,7 +8,7 @@
  * - 基础标识由 `isBaseIdentifier` 标记；
  * - 启用且声明 `data.nav` 的插件按列表顺序排队，最后一个持有写入权。
  */
-import { DATA_NAV_IDENTIFIER, isBaseIdentifier } from '@shared';
+import { DATA_NAV_PERMISSION, isBaseIdentifier } from '@shared';
 import type { ConflictReport, IdentifierConflict } from '@shared';
 
 /** 冲突检测所需的最小插件信息，便于核心运行时与单元测试复用。 */
@@ -16,6 +16,8 @@ export interface ConflictPluginInput {
   id: string;
   enabled: boolean;
   identifiers?: readonly string[];
+  /** 已挂载的权限列表，如 `data.nav`。 */
+  permissions?: readonly string[];
 }
 
 /** 归一化标识列表：去空白、忽略空串、同插件内去重并保持声明顺序。 */
@@ -33,17 +35,29 @@ export function normalizeIdentifiers(identifiers: readonly string[] | undefined)
   return result;
 }
 
-/** 计算启用插件的标识冲突与 `data.nav` 写权归属。 */
+/** 插件是否挂载了 `data.nav` 权限（兼容旧数据中写在 identifiers 里的写法）。 */
+export function mountsNavPermission(plugin: ConflictPluginInput): boolean {
+  const permissions = normalizeIdentifiers(plugin.permissions);
+  if (permissions.includes(DATA_NAV_PERMISSION)) return true;
+  return normalizeIdentifiers(plugin.identifiers).includes(DATA_NAV_PERMISSION);
+}
+
+/** 区域标识：剔除历史数据中误写入 identifiers 的 `data.nav`。 */
+function areaIdentifiers(plugin: ConflictPluginInput): string[] {
+  return normalizeIdentifiers(plugin.identifiers).filter(
+    (identifier) => identifier !== DATA_NAV_PERMISSION,
+  );
+}
+
+/** 计算启用插件的区域标识冲突与 `data.nav` 权限写权归属。 */
 export function detectConflicts(plugins: readonly ConflictPluginInput[]): ConflictReport {
   const identifierOwners = new Map<string, string[]>();
-  const navClaimants: string[] = [];
+  const navMounters: string[] = [];
 
   for (const plugin of plugins) {
     if (!plugin.enabled) continue;
-    const identifiers = normalizeIdentifiers(plugin.identifiers);
-    if (identifiers.length === 0) continue;
-    if (identifiers.includes(DATA_NAV_IDENTIFIER)) navClaimants.push(plugin.id);
-    for (const identifier of identifiers) {
+    if (mountsNavPermission(plugin)) navMounters.push(plugin.id);
+    for (const identifier of areaIdentifiers(plugin)) {
       const owners = identifierOwners.get(identifier);
       if (owners) owners.push(plugin.id);
       else identifierOwners.set(identifier, [plugin.id]);
@@ -58,24 +72,20 @@ export function detectConflicts(plugins: readonly ConflictPluginInput[]): Confli
 
   return {
     conflicts,
-    navClaimants,
-    navWriteLockHolder: navClaimants.length > 0 ? navClaimants[navClaimants.length - 1] : null,
+    navMounters,
+    navWriteLockHolder: navMounters.length > 0 ? navMounters[navMounters.length - 1] : null,
   };
 }
 
-/** 直接计算 `data.nav` 写权持有者；无启用声明者时为 null。 */
+/** 直接计算 `data.nav` 写权持有者；无启用挂载者时为 null。 */
 export function navWriteLockHolder(plugins: readonly ConflictPluginInput[]): string | null {
-  const claimants = plugins.filter(
-    (plugin) => plugin.enabled && normalizeIdentifiers(plugin.identifiers).includes(DATA_NAV_IDENTIFIER),
-  );
-  return claimants.length > 0 ? claimants[claimants.length - 1].id : null;
+  const mounters = plugins.filter((plugin) => plugin.enabled && mountsNavPermission(plugin));
+  return mounters.length > 0 ? mounters[mounters.length - 1].id : null;
 }
 
-/** 列出启用且声明 `data.nav` 的插件 ID（按列表顺序）。 */
-export function navClaimants(plugins: readonly ConflictPluginInput[]): string[] {
+/** 列出启用且挂载 `data.nav` 权限的插件 ID（按列表顺序）。 */
+export function navMounters(plugins: readonly ConflictPluginInput[]): string[] {
   return plugins
-    .filter(
-      (plugin) => plugin.enabled && normalizeIdentifiers(plugin.identifiers).includes(DATA_NAV_IDENTIFIER),
-    )
+    .filter((plugin) => plugin.enabled && mountsNavPermission(plugin))
     .map((plugin) => plugin.id);
 }

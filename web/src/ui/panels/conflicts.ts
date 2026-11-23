@@ -1,7 +1,7 @@
 /**
- * 冲突面板：展示标识冲突与 `data.nav` 写权归属。
+ * 冲突面板：展示区域标识冲突与 `data.nav` 权限挂载归属。
  *
- * 冲突仅作提示，不阻止插件运行；系统层本身不声明任何插件标识。
+ * 冲突仅作提示，不阻止插件运行；系统层本身不声明任何插件标识或权限。
  */
 import type { HostState, PluginRuntimeView } from '@shared';
 import type { Panel, UiContext } from '../context';
@@ -17,11 +17,11 @@ export function createConflictsPanel(ctx: UiContext): Panel {
   const head = el('div', 'sp-panel-head');
   const headText = el('div');
   headText.append(
-    el('h3', 'sp-panel-title', '标识冲突'),
+    el('h3', 'sp-panel-title', '标识冲突与权限'),
     el(
       'p',
       'sp-panel-desc',
-      '启用中的多个插件声明了同一标识时在此提示；冲突不阻止插件运行。',
+      '启用中的多个插件声明同一区域标识时在此提示；`data.nav` 属于权限挂载，按最后加载者独占写权。',
     ),
   );
   head.append(headText);
@@ -31,7 +31,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
 
   function refresh(state: HostState): void {
     body.replaceChildren();
-    const { conflicts, navClaimants, navWriteLockHolder } = state.conflicts;
+    const { conflicts, navMounters, navWriteLockHolder } = state.conflicts;
 
     if (conflicts.length === 0) {
       const empty = el('div', 'sp-empty', '未检测到标识冲突。');
@@ -54,15 +54,12 @@ export function createConflictsPanel(ctx: UiContext): Panel {
           base.title = '基础标识由核心固定定义，不可重定义';
           cardHead.appendChild(base);
         }
-        cardHead.appendChild(
-          el('span', 'sp-muted', `涉及 ${conflict.pluginIds.length} 个插件`),
-        );
+        cardHead.appendChild(el('span', 'sp-muted', `涉及 ${conflict.pluginIds.length} 个插件`));
         card.appendChild(cardHead);
 
         const members = el('div', 'sp-conflict-members');
         for (const pluginId of conflict.pluginIds) {
-          const name = pluginName(state.plugins, pluginId);
-          const chip = el('span', 'sp-chip sp-chip-strong', name);
+          const chip = el('span', 'sp-chip sp-chip-strong', pluginName(state.plugins, pluginId));
           chip.title = pluginId;
           chip.dataset.pluginId = pluginId;
           members.appendChild(chip);
@@ -73,42 +70,43 @@ export function createConflictsPanel(ctx: UiContext): Panel {
       body.appendChild(list);
     }
 
-    const navSection = el('section', 'sp-section');
-    navSection.dataset.role = 'nav-write-lock';
-    navSection.appendChild(el('h4', 'sp-section-title', '导航数据写权'));
+    const permissionSection = el('section', 'sp-section');
+    permissionSection.dataset.role = 'nav-write-lock';
+    permissionSection.appendChild(el('h4', 'sp-section-title', 'data.nav 权限挂载'));
+    permissionSection.appendChild(
+      el(
+        'p',
+        'sp-section-desc',
+        'data.nav 是导航数据读写权限，挂载后可读取，写入权由最后加载的挂载者独占。',
+      ),
+    );
 
-    if (navWriteLockHolder) {
+    if (navMounters.length === 0) {
+      permissionSection.appendChild(
+        el('p', 'sp-nav-owner sp-muted', '当前没有启用插件挂载 data.nav。'),
+      );
+    } else {
       const holder = el('p', 'sp-nav-owner');
       holder.append(
         document.createTextNode('当前写权持有者：'),
-        el('strong', undefined, pluginName(state.plugins, navWriteLockHolder)),
-        document.createTextNode(`（${navWriteLockHolder}）`),
+        el('strong', undefined, pluginName(state.plugins, navWriteLockHolder ?? '')),
+        document.createTextNode(`（${navWriteLockHolder ?? ''}）`),
       );
-      navSection.appendChild(holder);
-    } else if (navClaimants.length > 0) {
-      navSection.appendChild(
-        el('p', 'sp-nav-owner sp-muted', '暂无插件持有写权，所有声明者当前均不可写。'),
-      );
-    } else {
-      navSection.appendChild(
-        el('p', 'sp-nav-owner sp-muted', '当前没有启用插件声明 data.nav，导航数据无人可写。'),
-      );
-    }
+      permissionSection.appendChild(holder);
 
-    if (navClaimants.length > 0) {
-      const claimants = el('p', 'sp-nav-claimants');
-      claimants.textContent = `声明写权的启用插件（按顺序）：${navClaimants
+      const mounters = el('p', 'sp-nav-claimants');
+      mounters.textContent = `已挂载 data.nav 的启用插件（按顺序）：${navMounters
         .map((id) => pluginName(state.plugins, id))
         .join('、')}。排序最靠后者持有写权。`;
-      navSection.appendChild(claimants);
+      permissionSection.appendChild(mounters);
     }
 
-    body.appendChild(navSection);
+    body.appendChild(permissionSection);
     body.appendChild(
       el(
         'p',
         'sp-notice',
-        '标识冲突与写权仅用于提示与协调：系统层不参与冲突检测，也不会禁用任何插件。',
+        '冲突与权限仅用于提示与协调：系统层不参与冲突检测，也不会禁用任何插件。',
       ),
     );
   }

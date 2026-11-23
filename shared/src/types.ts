@@ -5,9 +5,16 @@
  * 所有实现（前端核心、系统层、插件、服务端）只能依赖此处定义的类型，不得自行扩展语义。
  */
 
-/** 核心固定定义的基础标识。不可修改、不可重定义。 */
-export const BASE_IDENTIFIERS = ['search', 'nav', 'background', 'data.nav'] as const;
+/** 核心固定定义的区域基础标识。不可修改、不可重定义。 */
+export const BASE_IDENTIFIERS = ['background', 'search', 'nav'] as const;
 export type BaseIdentifier = (typeof BASE_IDENTIFIERS)[number];
+
+/**
+ * 导航数据权限挂载点。它不是区域标识，而是数据权限：
+ * 挂载该权限的插件可以读取导航数据并申请写入（写权由最后加载的挂载者独占）。
+ */
+export const DATA_NAV_PERMISSION = 'data.nav';
+export type NavPermission = typeof DATA_NAV_PERMISSION;
 
 export type ThemeName = 'light' | 'dark';
 
@@ -46,8 +53,13 @@ export interface PluginManifest {
   version: string;
   description?: string;
   author?: string;
-  /** 声明的标识列表：基础标识与自由标识混合声明，核心不解释自由标识。 */
+  /** 声明的区域标识列表：区域基础标识与自由标识混合声明，核心不解释自由标识。 */
   identifiers: string[];
+  /**
+   * 声明的权限挂载列表，如 `data.nav`。
+   * 权限不是区域标识，不参与区域冲突检测；`data.nav` 的写权由最后加载的挂载者独占。
+   */
+  permissions?: string[];
   /** 默认工作区域建议。 */
   workArea?: WorkAreaSpec;
   /** 是否为动态工作区域：为真时核心不做静态区域冲突检测，仅做视口校验与节流。 */
@@ -97,6 +109,8 @@ export interface PluginRuntimeView {
   source: PluginSource;
   entry?: string;
   identifiers: string[];
+  /** 已挂载的权限列表（如 `data.nav`）。 */
+  permissions: string[];
   state: PluginRunState;
   error?: { message: string; at: number };
   /** 是否持有 `data.nav` 实际写入权。 */
@@ -182,10 +196,11 @@ export interface IdentifierConflict {
 }
 
 export interface ConflictReport {
+  /** 区域标识冲突（不含权限挂载）。 */
   conflicts: IdentifierConflict[];
-  /** 所有启用且声明 `data.nav` 的插件 ID，按列表顺序。 */
-  navClaimants: string[];
-  /** 最后一个启用声明者，持有实际写入权；无声明者为 null。 */
+  /** 所有启用且挂载 `data.nav` 权限的插件 ID，按列表顺序。 */
+  navMounters: string[];
+  /** 最后一个启用挂载者，持有实际写入权；无挂载者为 null。 */
   navWriteLockHolder: string | null;
 }
 

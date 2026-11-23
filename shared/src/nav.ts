@@ -235,5 +235,5 @@ export function cloneNavData(nav: NavData): NavData {
   return JSON.parse(JSON.stringify(nav)) as NavData;
 }
 
-/** 声明了作为数据写权的标识。 */
+/** @deprecated 请使用 `DATA_NAV_PERMISSION`；`data.nav` 是权限而非区域标识。 */
 export const DATA_NAV_IDENTIFIER = 'data.nav';

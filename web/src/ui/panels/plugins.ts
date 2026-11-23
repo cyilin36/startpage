@@ -408,7 +408,12 @@ export function createPluginsPanel(ctx: UiContext): Panel {
         : `自由标识：${identifier}`;
       row.chips.appendChild(chip);
     }
-    row.chips.hidden = plugin.identifiers.length === 0;
+    for (const permission of plugin.permissions) {
+      const chip = el('span', 'sp-chip sp-chip-perm', `权限·${permission}`);
+      chip.title = `权限挂载：${permission}`;
+      row.chips.appendChild(chip);
+    }
+    row.chips.hidden = plugin.identifiers.length === 0 && plugin.permissions.length === 0;
 
     row.meta.replaceChildren();
     row.meta.append(el('span', 'sp-plugin-meta-version', `v${plugin.version || '0.0.0'}`));
@@ -436,8 +441,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.error.hidden = !plugin.error;
     row.error.textContent = plugin.error ? `错误：${plugin.error.message}` : '';
 
-    row.toggle.checked = plugin.enabled;
-    row.toggle.disabled = false;
+    row.toggle.checked = plugin.baseLayer ? true : plugin.enabled;
+    // 基础层插件必须保持启用，不可在界面禁用。
+    row.toggle.disabled = plugin.baseLayer;
     row.toggle.setAttribute(
       'aria-label',
       `${plugin.enabled ? '禁用' : '启用'}插件 ${plugin.name || plugin.id}`,
@@ -447,8 +453,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const next = plugins[index + 1];
     const sameGroup = (other: PluginRuntimeView | undefined): boolean =>
       Boolean(other) && Boolean(other?.baseLayer) === plugin.baseLayer;
-    row.moveUp.disabled = !sameGroup(previous);
-    row.moveDown.disabled = !sameGroup(next);
+    // 基础层插件固定位置，不提供排序操作。
+    row.moveUp.disabled = plugin.baseLayer || !sameGroup(previous);
+    row.moveDown.disabled = plugin.baseLayer || !sameGroup(next);
     row.moveUp.title = plugin.baseLayer ? '基础层内部可调整顺序' : '调整叠放顺序';
     row.moveDown.title = row.moveUp.title;
     row.moveUp.setAttribute('aria-label', `上移插件 ${plugin.name || plugin.id}`);

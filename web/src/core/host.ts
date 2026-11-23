@@ -201,6 +201,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       order,
       source: entry.source,
       identifiers: [...(manifest?.identifiers ?? [])],
+      permissions: [...(manifest?.permissions ?? [])],
       state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
       hasNavWriteLock: entry.enabled && conflicts.navWriteLockHolder === entry.id,
       baseLayer: isBaseLayerPlugin(entry.id),
@@ -217,11 +218,16 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     return this.runtimes.get(entry.id)?.manifest?.identifiers ?? entry.manifest?.identifiers ?? [];
   }
 
+  private permissionsFor(entry: PluginEntry): string[] {
+    return this.runtimes.get(entry.id)?.manifest?.permissions ?? entry.manifest?.permissions ?? [];
+  }
+
   private conflictInputs(): ConflictPluginInput[] {
     return (this.serverState?.plugins ?? []).map((entry) => ({
       id: entry.id,
       enabled: entry.enabled,
       identifiers: this.identifiersFor(entry),
+      permissions: this.permissionsFor(entry),
     }));
   }
 
@@ -246,9 +252,9 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   private applyServerState(state: ServerState): void {
-    // 基础层插件固定在列表最底层：无论服务端返回顺序如何，装载前统一归一化。
+    // 基础层固定顺序与常开：服务端持久层保证三个基础插件存在，这里强制启用并按固定顺序排列。
     const orderedPlugins = reorderPlugins(
-      state.plugins,
+      state.plugins.map((entry) => (isBaseLayerPlugin(entry.id) ? { ...entry, enabled: true } : entry)),
       state.plugins.map((entry) => entry.id),
     );
     this.serverState = {
@@ -430,6 +436,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   async setEnabled(pluginId: string, enabled: boolean): Promise<void> {
     const state = this.requireState();
     if (!state.plugins.some((plugin) => plugin.id === pluginId)) return;
+    // 基础层插件必须保持启用，禁用请求直接忽略。
+    if (isBaseLayerPlugin(pluginId)) return;
     const plugins = state.plugins.map((plugin) =>
       plugin.id === pluginId ? { ...plugin, enabled } : plugin,
     );
