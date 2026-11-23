@@ -66,6 +66,7 @@ const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PLUGIN_ASSET_ROUTE = /^\/api\/plugins\/assets\/([^/]+)$/;
 const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
 const PLUGIN_ITEM_ROUTE = /^\/api\/plugins\/([^/]+)$/;
+const SETTINGS_PLUGIN_ROUTE = /^\/api\/settings\/plugins\/([^/]+)$/;
 const SNAPSHOT_RESTORE_ROUTE = /^\/api\/snapshots\/([^/]+)\/restore$/;
 const SNAPSHOT_ITEM_ROUTE = /^\/api\/snapshots\/([^/]+)$/;
 
@@ -596,6 +597,40 @@ async function routeRequest(
         if (target >= 0) draft.plugins[target] = patched;
         // 基础层不变式：强制启用并回归固定顺序（忽略禁用请求）。
         draft.plugins = ensureBaseLayerPlugins(draft.plugins);
+      });
+      sendJson(res, 200, state);
+      return;
+    }
+    methodNotAllowed(['PATCH', 'DELETE']);
+  }
+
+  const settingsPluginMatch = SETTINGS_PLUGIN_ROUTE.exec(pathname);
+  if (settingsPluginMatch) {
+    const id = requirePluginId(settingsPluginMatch[1] ?? '');
+    if (method === 'PATCH') {
+      const body = await readJsonBody(req);
+      if (!isPlainObject(body) || typeof body.enabled !== 'boolean') {
+        throw new HttpError(400, 'enabled 必须是布尔值');
+      }
+      const enabled = body.enabled;
+      const state = await store.updateState((draft) => {
+        const existing = draft.settings.pluginSettings[id];
+        draft.settings.pluginSettings[id] = {
+          enabled,
+          data: existing ? existing.data : {},
+        };
+      });
+      sendJson(res, 200, state);
+      return;
+    }
+    if (method === 'DELETE') {
+      const exists = store.getState().plugins.some((plugin) => plugin.id === id);
+      if (exists) throw new HttpError(400, '插件仍存在，不能删除其设置项');
+      const state = await store.updateState((draft) => {
+        delete draft.settings.pluginSettings[id];
+        draft.settings.pluginOrder = draft.settings.pluginOrder.filter(
+          (pluginId) => pluginId !== id,
+        );
       });
       sendJson(res, 200, state);
       return;

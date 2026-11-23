@@ -45,9 +45,13 @@ import type {
   SystemLayerHandle,
   ThemeName,
   SettingsStyleResult,
+  SettingsPackage,
+  NavPackage,
   SettingsDataSnapshot,
   PluginSettingsView,
   SettingsWriteResult,
+  PluginSettingsStateView,
+  PluginSettingsEntryView,
 } from '@shared';
 import { DATA_SETTINGS_PERMISSION } from '@shared';
 import { PluginEventBus } from './bus';
@@ -172,9 +176,39 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       safeMode: this.safeMode,
       theme: this.theme.get(),
       version: this.serverState?.meta.version ?? APP_VERSION,
+      settings: this.buildSettingsView(),
     };
     if (this.error) state.error = this.error;
     return state;
+  }
+
+  /** 构造设置数据视图：包含所有插件设置项与孤立项。 */
+  private buildSettingsView(): PluginSettingsStateView {
+    const state = this.serverState;
+    if (!state) return { pluginOrder: [], entries: [] };
+    const settings = state.settings;
+    const ordered = [
+      ...settings.pluginOrder,
+      ...Object.keys(settings.pluginSettings).filter(
+        (id) => !settings.pluginOrder.includes(id),
+      ),
+    ];
+    const entries: PluginSettingsEntryView[] = [];
+    for (const id of ordered) {
+      const entry = settings.pluginSettings[id];
+      if (!entry) continue;
+      const plugin = state.plugins.find((item) => item.id === id);
+      const name = plugin?.manifest?.name ?? findBuiltin(id)?.name ?? id;
+      entries.push({
+        pluginId: id,
+        name,
+        exists: Boolean(plugin),
+        pluginEnabled: Boolean(plugin?.enabled),
+        enabled: entry.enabled,
+        data: { ...entry.data },
+      });
+    }
+    return { pluginOrder: [...settings.pluginOrder], entries };
   }
 
   subscribe(listener: (state: HostState) => void): () => void {
@@ -809,6 +843,86 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       return {
         ok: false,
         mode,
+        missingPlugins: [],
+        warnings: [],
+        error: errorMessage(error),
+      };
+    }
+  }
+
+  async setPluginSettingsEnabled(pluginId: string, enabled: boolean): Promise<void> {
+    const state = await this.request(() => this.api.patchPluginSettings(pluginId, { enabled }));
+    this.applyServerState(state);
+    this.broadcastSettingsChange();
+    const runtime = this.runtimes.get(pluginId);
+    if (runtime?.state === 'ready') await runtime.update(this.orderOf(pluginId));
+    this.notify();
+  }
+
+  async setPluginSettingsData(pluginId: string, data: PluginConfig): Promise<void> {
+    if (byteSize(data) > LIMITS.pluginConfigBytes) {
+      throw new Error(`插件设置数据超出大小上限（${LIMITS.pluginConfigBytes} 字节）`);
+    }
+    const state = await this.request(() => this.api.putPluginConfig(pluginId, data));
+    this.applyServerState(state);
+    this.broadcastSettingsChange();
+    const runtime = this.runtimes.get(pluginId);
+    if (runtime?.state === 'ready') await runtime.update(this.orderOf(pluginId));
+    this.notify();
+  }
+
+  async deletePluginSettings(pluginId: string): Promise<void> {
+    const state = await this.request(() => this.api.deletePluginSettings(pluginId));
+    this.applyServerState(state);
+    this.broadcastSettingsChange();
+    this.notify();
+  }
+
+  async exportSettings(): Promise<SettingsPackage> {
+    return this.request(() => this.api.exportSettings());
+  }
+
+  async importSettings(pkg: unknown): Promise<ImportResult> {
+    try {
+      const result = await this.request(() => this.api.importSettings(pkg));
+      if (result.ok) {
+        const state = await this.request(() => this.api.getState());
+        this.applyServerState(state);
+        if (this.started) await this.syncRuntimes();
+        await this.resumeIfFatal();
+        this.notify();
+      }
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        mode: 'settings',
+        missingPlugins: [],
+        warnings: [],
+        error: errorMessage(error),
+      };
+    }
+  }
+
+  async exportNav(): Promise<NavPackage> {
+    return this.request(() => this.api.exportNav());
+  }
+
+  async importNav(pkg: unknown): Promise<ImportResult> {
+    try {
+      const result = await this.request(() => this.api.importNav(pkg));
+      if (result.ok) {
+        const state = await this.request(() => this.api.getState());
+        this.applyServerState(state);
+        if (this.started) await this.syncRuntimes();
+        await this.resumeIfFatal();
+        this.notify();
+      }
+      return result;
+    } catch (error) {
+      return {
+        ok: false,
+        mode: 'nav',
         missingPlugins: [],
         warnings: [],
         error: errorMessage(error),

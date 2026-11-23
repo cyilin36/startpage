@@ -38,6 +38,7 @@ export const API_ROUTES = {
   configExport: '/api/config/export',
   configImport: '/api/config/import',
   configReset: '/api/config/reset',
+  settingsPlugin: (id: string) => `/api/settings/plugins/${encodeURIComponent(id)}`,
   settingsExport: '/api/settings/export',
   settingsImport: '/api/settings/import',
   navExport: '/api/nav/export',

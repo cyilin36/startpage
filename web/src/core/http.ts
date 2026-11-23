@@ -235,6 +235,18 @@ export class HttpStartpageApi implements StartpageApi {
     );
   }
 
+  async patchPluginSettings(id: string, patch: { enabled: boolean }): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.settingsPlugin(id), 'PATCH', patch),
+    );
+  }
+
+  async deletePluginSettings(id: string): Promise<ServerState> {
+    return unwrapServerState(
+      await this.jsonRequest<unknown>(API_ROUTES.settingsPlugin(id), 'DELETE'),
+    );
+  }
+
   async putNav(nav: unknown, reason?: string): Promise<NavPutResponse> {
     const payload = await this.jsonRequest<unknown>(API_ROUTES.nav, 'PUT', {
       nav,

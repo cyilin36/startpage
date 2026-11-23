@@ -818,6 +818,49 @@ export const UI_STYLE_TEXT = `
   opacity: 0.55;
 }
 
+/* ── 插件设置 ───────────────────────────────────────────────────────── */
+
+.sp-plugin-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sp-settings-card {
+  padding: 14px 16px;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius-sm);
+  background: var(--sp-surface);
+}
+
+.sp-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sp-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sp-settings-card .sp-textarea {
+  margin-top: 8px;
+}
+
+.sp-textarea-sm {
+  min-height: 96px;
+}
+
+.sp-settings-actions {
+  margin-top: 10px;
+  align-items: center;
+}
+
 /* ── 插件管理 ───────────────────────────────────────────────────────── */
 
 .sp-plugin-list {

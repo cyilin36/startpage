@@ -72,6 +72,8 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/settings/export` | 生成设置包（`kind: 'settings'`），只含 `pluginOrder` 与 `pluginSettings`，**不含密码** |
+| PATCH | `/api/settings/plugins/:id` | `{ enabled }` 切换该插件设置是否生效 |
+| DELETE | `/api/settings/plugins/:id` | 删除孤立插件设置项（插件仍存在时返回 400） |
 | POST | `/api/settings/import` | `{ package }` → 更新设置数据并按 `pluginOrder` 重排插件；生成导入快照 |
 | GET | `/api/nav/export` | 生成导航包（`kind: 'nav'`），只含 `data.nav` |
 | POST | `/api/nav/import` | `{ package }` → 只更新导航数据；生成导入快照 |

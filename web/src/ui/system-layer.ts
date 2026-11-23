@@ -15,6 +15,7 @@ import { el, gearIcon } from './dom';
 import { createAboutPanel } from './panels/about';
 import { createConflictsPanel } from './panels/conflicts';
 import { createDataPanel } from './panels/data';
+import { createPluginSettingsPanel } from './panels/plugin-settings';
 import { createPluginsPanel } from './panels/plugins';
 import { createRecoveryPanel } from './panels/recovery';
 import { acquireStyles, releaseStyles } from './styles';
@@ -29,6 +30,7 @@ interface PanelDefinition {
 
 const PANEL_DEFS: readonly PanelDefinition[] = [
   { id: 'plugins', label: '插件管理', create: createPluginsPanel },
+  { id: 'plugin-settings', label: '插件设置', create: createPluginSettingsPanel },
   { id: 'conflicts', label: '冲突', create: createConflictsPanel },
   { id: 'data', label: '数据', create: createDataPanel },
   { id: 'recovery', label: '恢复', create: createRecoveryPanel },

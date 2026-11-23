@@ -10,7 +10,9 @@ import type {
   ImportResult,
   InstallResult,
   NavData,
+  NavPackage,
   PluginConfig,
+  SettingsPackage,
   SettingsPanelId,
   SnapshotKind,
   SnapshotMeta,
@@ -39,6 +41,12 @@ export interface StartpageHost {
 
   getPluginConfig(pluginId: string): PluginConfig;
   setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void>;
+  /** 设置某项插件设置是否生效。 */
+  setPluginSettingsEnabled(pluginId: string, enabled: boolean): Promise<void>;
+  /** 直接写入某插件的设置数据（整体替换）。 */
+  setPluginSettingsData(pluginId: string, data: PluginConfig): Promise<void>;
+  /** 删除孤立插件的设置项（关联插件必须不存在）。 */
+  deletePluginSettings(pluginId: string): Promise<void>;
 
   /** 当前导航数据（只读快照）。 */
   getNav(): NavData;
@@ -49,6 +57,12 @@ export interface StartpageHost {
   restoreSnapshot(id: string): Promise<{ ok: boolean; error?: string }>;
   exportConfig(): Promise<GlobalConfigPackage>;
   importConfig(pkg: unknown, mode: ImportMode): Promise<ImportResult>;
+  /** 导出设置数据（不含密码）。 */
+  exportSettings(): Promise<SettingsPackage>;
+  importSettings(pkg: unknown): Promise<ImportResult>;
+  /** 导出导航数据。 */
+  exportNav(): Promise<NavPackage>;
+  importNav(pkg: unknown): Promise<ImportResult>;
   /** 一键恢复默认主界面配置（仅保留默认插件与默认导航数据）。 */
   resetToDefault(): Promise<void>;
 

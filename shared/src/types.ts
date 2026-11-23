@@ -34,7 +34,13 @@ export type SettingsPermission = typeof DATA_SETTINGS_PERMISSION;
 export type ThemeName = 'light' | 'dark';
 
 /** 系统层设置面板标识。 */
-export type SettingsPanelId = 'plugins' | 'conflicts' | 'data' | 'recovery' | 'about';
+export type SettingsPanelId =
+  | 'plugins'
+  | 'plugin-settings'
+  | 'conflicts'
+  | 'data'
+  | 'recovery'
+  | 'about';
 
 /** 工作区域锚点。 */
 export type WorkAreaAnchor =
@@ -233,10 +239,11 @@ export const CONFIG_SCHEMA_VERSION = 1;
 
 /** 导入模式：全量覆盖 / 仅导入导航数据。 */
 export type ImportMode = 'full' | 'nav';
+export type ImportResultMode = ImportMode | 'settings';
 
 export interface ImportResult {
   ok: boolean;
-  mode: ImportMode;
+  mode: ImportResultMode;
   /** 导入前自动快照的 ID。 */
   snapshotId?: string;
   /** 导入包中无法恢复的外部插件。 */
@@ -285,6 +292,27 @@ export interface AuthState {
 }
 
 /** 宿主状态快照。 */
+/** 单个插件设置项的展示视图。 */
+export interface PluginSettingsEntryView {
+  pluginId: string;
+  /** 展示名称（插件缺失时回退为 ID）。 */
+  name: string;
+  /** 关联插件是否存在。 */
+  exists: boolean;
+  /** 关联插件是否启用。 */
+  pluginEnabled: boolean;
+  /** 设置项是否由用户启用。 */
+  enabled: boolean;
+  /** 插件自定义设置数据。 */
+  data: PluginConfig;
+}
+
+/** 设置数据的展示视图。 */
+export interface PluginSettingsStateView {
+  pluginOrder: string[];
+  entries: PluginSettingsEntryView[];
+}
+
 export interface HostState {
   phase: 'booting' | 'auth-required' | 'ready' | 'fatal';
   auth: AuthState;
@@ -293,6 +321,8 @@ export interface HostState {
   safeMode: boolean;
   theme: ThemeName;
   version: string;
+  /** 设置数据视图（含孤立项），供系统层管理。 */
+  settings: PluginSettingsStateView;
   error?: string;
 }
 

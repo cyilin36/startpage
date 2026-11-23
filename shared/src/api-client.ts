@@ -43,6 +43,8 @@ export interface StartpageApi {
   ): Promise<ServerState>;
   deletePlugin(id: string): Promise<ServerState>;
   putPluginConfig(id: string, config: PluginConfig): Promise<ServerState>;
+  patchPluginSettings(id: string, patch: { enabled: boolean }): Promise<ServerState>;
+  deletePluginSettings(id: string): Promise<ServerState>;
   putNav(nav: unknown, reason?: string): Promise<NavPutResponse>;
   mirrorPlugin(source: string): Promise<MirrorResponse>;
   listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]>;

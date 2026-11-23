@@ -96,14 +96,15 @@ export function applyPluginOrder(
 }
 
 export function createDefaultState(version: string): ServerState {
+  const plugins = createDefaultPlugins();
   return {
     meta: {
       schemaVersion: NAV_SCHEMA_VERSION,
       updatedAt: new Date().toISOString(),
       version,
     },
-    plugins: createDefaultPlugins(),
-    settings: createDefaultSettings(),
+    plugins,
+    settings: normalizeSettingsData(undefined, undefined, plugins),
     nav: createDefaultNav(),
   };
 }
