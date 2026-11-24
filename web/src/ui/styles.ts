@@ -861,6 +861,201 @@ export const UI_STYLE_TEXT = `
   align-items: center;
 }
 
+/* ── 插件设置（表单与分栏） ─────────────────────────────────────────── */
+
+.sp-settings-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.sp-settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 12px;
+  border-right: 1px solid var(--sp-border);
+}
+
+.sp-settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--sp-radius-sm);
+  background: transparent;
+  color: var(--sp-text-muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sp-settings-nav-item:hover {
+  background: var(--sp-surface-2);
+  color: var(--sp-text);
+}
+
+.sp-settings-nav-active,
+.sp-settings-nav-item[aria-selected="true"] {
+  background: var(--sp-surface);
+  border-color: var(--sp-border);
+  color: var(--sp-text);
+  font-weight: 600;
+}
+
+.sp-settings-nav-item:focus-visible {
+  outline: 2px solid var(--sp-primary);
+  outline-offset: 1px;
+}
+
+.sp-settings-nav-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-settings-main {
+  min-width: 0;
+}
+
+.sp-settings-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--sp-border);
+  margin-bottom: 14px;
+}
+
+.sp-settings-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sp-settings-section {
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+
+.sp-settings-section-title {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sp-settings-section-desc {
+  margin: 0 0 8px;
+  color: var(--sp-text-muted);
+  font-size: 13px;
+}
+
+.sp-field {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+  gap: 6px 16px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px dashed var(--sp-border);
+}
+
+.sp-field:first-of-type {
+  border-top: 0;
+}
+
+.sp-field-label {
+  font-size: 13px;
+}
+
+.sp-field-desc {
+  grid-column: 2;
+  margin: 0;
+  color: var(--sp-text-muted);
+  font-size: 12px;
+}
+
+.sp-field-control {
+  min-width: 0;
+}
+
+.sp-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-color-swatch {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--sp-border);
+  border-radius: 6px;
+}
+
+.sp-color-picker {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--sp-border);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.sp-range-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sp-range {
+  flex: 1 1 auto;
+}
+
+.sp-range-value {
+  min-width: 48px;
+  color: var(--sp-text-muted);
+  font-family: var(--sp-font-mono);
+  font-size: 12px;
+}
+
+.sp-settings-notice {
+  padding: 12px;
+  border: 1px dashed var(--sp-border);
+  border-radius: var(--sp-radius-sm);
+  color: var(--sp-text-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .sp-settings-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .sp-settings-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 0 0 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--sp-border);
+  }
+
+  .sp-field {
+    grid-template-columns: 1fr;
+  }
+
+  .sp-field-desc {
+    grid-column: 1;
+  }
+}
+
 /* ── 插件管理 ───────────────────────────────────────────────────────── */
 
 .sp-plugin-list {

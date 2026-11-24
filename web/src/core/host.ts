@@ -198,15 +198,18 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       const entry = settings.pluginSettings[id];
       if (!entry) continue;
       const plugin = state.plugins.find((item) => item.id === id);
-      const name = plugin?.manifest?.name ?? findBuiltin(id)?.name ?? id;
-      entries.push({
+      const manifest = this.runtimes.get(id)?.manifest ?? plugin?.manifest;
+      const name = manifest?.name ?? findBuiltin(id)?.name ?? id;
+      const view: PluginSettingsEntryView = {
         pluginId: id,
         name,
         exists: Boolean(plugin),
         pluginEnabled: Boolean(plugin?.enabled),
         enabled: entry.enabled,
         data: { ...entry.data },
-      });
+      };
+      if (manifest?.settings) view.schema = manifest.settings;
+      entries.push(view);
     }
     return { pluginOrder: [...settings.pluginOrder], entries };
   }

@@ -66,6 +66,57 @@ export interface WorkAreaSpec {
   offsetY?: string;
 }
 
+/** 设置字段类型。 */
+export type SettingsFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'boolean'
+  | 'select'
+  | 'color'
+  | 'range';
+
+/** 下拉选项。 */
+export interface SettingsSelectOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * 单个设置字段声明。`key` 支持点路径（如 `background.type`），
+ * 对应插件设置数据中的嵌套位置。
+ */
+export interface SettingsField {
+  key: string;
+  type: SettingsFieldType;
+  label: string;
+  description?: string;
+  placeholder?: string;
+  /** 默认值，类型需与字段类型一致。 */
+  default?: string | number | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  maxLength?: number;
+  rows?: number;
+  /** `select` 类型的选项。 */
+  options?: SettingsSelectOption[];
+}
+
+/** 设置分组：设置页内按分组呈现的分栏。 */
+export interface SettingsSection {
+  id: string;
+  title: string;
+  description?: string;
+  fields: SettingsField[];
+}
+
+/** 插件设置契约：声明后核心在设置页渲染图形化表单。 */
+export interface PluginSettingsSchema {
+  version: number;
+  sections: SettingsSection[];
+}
+
 /** 插件清单。每个插件必须提供。 */
 export interface PluginManifest {
   /** 全局唯一 ID，小写 kebab-case。 */
@@ -81,6 +132,8 @@ export interface PluginManifest {
    * 权限不是区域标识，不参与区域冲突检测；`data.nav` 的写权由最后加载的挂载者独占。
    */
   permissions?: string[];
+  /** 设置契约：声明后在系统层设置页渲染图形化表单。 */
+  settings?: PluginSettingsSchema;
   /** 默认工作区域建议。 */
   workArea?: WorkAreaSpec;
   /** 是否为动态工作区域：为真时核心不做静态区域冲突检测，仅做视口校验与节流。 */
@@ -305,6 +358,8 @@ export interface PluginSettingsEntryView {
   enabled: boolean;
   /** 插件自定义设置数据。 */
   data: PluginConfig;
+  /** 插件声明的设置契约；未声明时为 undefined。 */
+  schema?: PluginSettingsSchema;
 }
 
 /** 设置数据的展示视图。 */

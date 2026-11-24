@@ -51,6 +51,43 @@ const manifest: PluginManifest = {
   permissions: ['data.nav'],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
+  settings: {
+    version: 1,
+    sections: [
+      {
+        id: 'view',
+        title: '导航视图',
+        description: '调整导航卡片的显示方式。',
+        fields: [
+          { key: 'view.showNames', type: 'boolean', label: '显示站点名称', default: true },
+          {
+            key: 'view.iconSize',
+            type: 'range',
+            label: '图标尺寸（px）',
+            min: 24,
+            max: 72,
+            step: 2,
+            default: 44,
+          },
+          {
+            key: 'view.columns',
+            type: 'select',
+            label: '每行列数',
+            options: [
+              { value: '0', label: '自适应' },
+              { value: '2', label: '2 列' },
+              { value: '3', label: '3 列' },
+              { value: '4', label: '4 列' },
+              { value: '5', label: '5 列' },
+              { value: '6', label: '6 列' },
+            ],
+            default: '0',
+          },
+          { key: 'view.showEnvTabs', type: 'boolean', label: '显示环境切换条', default: true },
+        ],
+      },
+    ],
+  },
 };
 
 const STYLES = `

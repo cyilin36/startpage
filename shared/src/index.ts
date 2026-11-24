@@ -4,6 +4,7 @@ export * from './nav';
 export * from './icons';
 export * from './manifest';
 export * from './settings-style';
+export * from './settings-schema';
 export * from './settings-package';
 export * from './plugin';
 export * from './host';

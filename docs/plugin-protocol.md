@@ -44,6 +44,7 @@ export default plugin;
 | `version` | 是 | 语义化版本 |
 | `identifiers` | 是 | 声明占用的**区域标识**数组（区域基础标识与自由标识）；`data.nav` 不可写入此处 |
 | `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`data.settings`、`style.settings`（均为权限，不参与区域冲突检测） |
+| `settings` | 否 | 设置契约：声明后系统层设置页按契约渲染图形化表单 |
 | `workArea` | 否 | 默认工作区域建议，见下 |
 | `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
 | `description` / `author` / `icon` / `website` | 否 | 展示信息 |
@@ -158,7 +159,42 @@ interface StyleAccess {
 - 令牌值按字符串校验，禁止 `url()`、`@import`、`expression()` 与控制字符等，避免任意 CSS 注入。
 - 与 `data.nav` 不同，`style.settings` 不涉及数据持久化，仅运行时生效。
 
-### 6.4 权限挂载 `data.settings`
+### 6.4 设置契约 `manifest.settings`
+
+插件在清单 `settings` 中声明设置契约后，系统层「插件设置」页会按契约渲染图形化表单，无需插件自建设置界面。字段值由核心按点路径读写到 `pluginSettings[id].data`。
+
+```ts
+settings: {
+  version: 1,
+  sections: [
+    {
+      id: 'appearance',
+      title: '背景外观',
+      description: '可选说明',
+      fields: [
+        { key: 'background.type', type: 'select', label: '背景类型',
+          options: [{ value: 'theme', label: '跟随主题' }, { value: 'gradient', label: '渐变' }],
+          default: 'theme' },
+        { key: 'background.blur', type: 'number', label: '模糊', min: 0, max: 40, step: 1, default: 12 },
+        { key: 'background.overlay', type: 'range', label: '遮罩', min: 0, max: 1, step: 0.05, default: 0.35 },
+        { key: 'background.imageUrl', type: 'text', label: '图片地址', maxLength: 2048 },
+        { key: 'background.enabled', type: 'boolean', label: '启用', default: true },
+        { key: 'background.color', type: 'color', label: '颜色', default: '#0f172a' },
+      ],
+    },
+  ],
+}
+```
+
+字段类型：`text`、`textarea`、`number`、`range`、`boolean`、`select`、`color`。
+
+- `key` 支持点路径（如 `background.blur`），核心据此写入嵌套配置。
+- `select` 必须提供 `options`；`range` 必须提供 `min` 与 `max`；`number`/`range` 可选 `min`/`max`/`step`。
+- `default` 类型必须与字段类型一致，缺失时按类型给出空值。
+- 未声明设置契约的插件在设置页显示说明，不提供编辑入口。
+- 设置数据仍通过 `data.settings` 权限由插件读写（见下节）。
+
+### 6.5 权限挂载 `data.settings`
 
 `data.settings` 是设置数据权限：插件在清单 `permissions` 中声明后，可通过 `ctx.data.settings` 读取设置数据并写入**自身命名空间**的设置项。排序（`pluginOrder`）与密码不属于插件可写范围。
 
@@ -176,11 +212,11 @@ interface SettingsDataAccess {
 - 插件只能写 `pluginSettings[自身 id].data`；无法修改排序、密码或其他插件设置。
 - 关联插件不存在的设置项作为孤立项保留，供设置页提示并手动删除。
 
-### 6.5 事件总线
+### 6.6 事件总线
 
 `ctx.bus.on(event, listener)` 与 `ctx.bus.emit(event, payload)` 是跨插件唯一的数据流转通道；插件卸载时核心自动清理其订阅。事件名建议以插件名或语义前缀命名（如 `weather:refresh`）。
 
-### 6.6 动态工作区域
+### 6.7 动态工作区域
 
 布局随内容变化的插件应调用 `ctx.reportWorkArea(rect)` 上报当前实际区域。核心做视口范围校验与节流（约 200ms），该信息只用于展示与调试，不参与静态冲突检测。
 

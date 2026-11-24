@@ -35,6 +35,52 @@ const manifest: PluginManifest = {
   identifiers: ['search'],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
+  settings: {
+    version: 1,
+    sections: [
+      {
+        id: 'engine',
+        title: '搜索引擎',
+        description: '选择默认搜索引擎并调整输入框行为。',
+        fields: [
+          {
+            key: 'search.engine',
+            type: 'select',
+            label: '搜索引擎',
+            options: [
+              { value: 'google', label: 'Google' },
+              { value: 'bing', label: '必应' },
+              { value: 'baidu', label: '百度' },
+              { value: 'duckduckgo', label: 'DuckDuckGo' },
+              { value: 'custom', label: '自定义模板' },
+            ],
+            default: 'google',
+          },
+          {
+            key: 'search.customTemplate',
+            type: 'text',
+            label: '自定义模板',
+            description: '需包含 {q} 占位符，仅支持 http(s)。',
+            placeholder: 'https://example.com/search?q={q}',
+            default: '',
+          },
+          {
+            key: 'search.placeholder',
+            type: 'text',
+            label: '输入框提示',
+            maxLength: 60,
+            default: '搜索，或按 / 聚焦…',
+          },
+          {
+            key: 'search.openInNewTab',
+            type: 'boolean',
+            label: '在新标签页打开搜索结果',
+            default: true,
+          },
+        ],
+      },
+    ],
+  },
 };
 
 const STYLES = `

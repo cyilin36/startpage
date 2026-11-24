@@ -4,13 +4,32 @@ import {
   DATA_SETTINGS_PERMISSION,
   SETTINGS_STYLE_PERMISSION,
 } from './types';
-import type { BaseIdentifier, PluginManifest, WorkAreaAnchor, WorkAreaSpec } from './types';
+import type {
+  BaseIdentifier,
+  PluginManifest,
+  PluginSettingsSchema,
+  SettingsField,
+  SettingsFieldType,
+  SettingsSection,
+  WorkAreaAnchor,
+  WorkAreaSpec,
+} from './types';
 import { isPlainObject } from './nav';
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,31}$/;
 const IDENTIFIER_PATTERN = /^\S{1,64}$/;
 const CSS_LENGTH_PATTERN = /^(?:\d+(?:\.\d+)?(?:px|%|rem|em|vh|vw)|auto)$/;
+const SETTING_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const SETTINGS_FIELD_TYPES: readonly SettingsFieldType[] = [
+  'text',
+  'textarea',
+  'number',
+  'boolean',
+  'select',
+  'color',
+  'range',
+];
 
 const ANCHORS: readonly WorkAreaAnchor[] = [
   'fullscreen',
@@ -49,6 +68,162 @@ function validateWorkArea(raw: unknown, errors: string[]): WorkAreaSpec | undefi
     }
   }
   return spec;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function validateSettingsField(
+  raw: unknown,
+  path: string,
+  errors: string[],
+  seenKeys: Set<string>,
+): SettingsField | null {
+  if (!isPlainObject(raw)) {
+    errors.push(`${path} 必须是对象`);
+    return null;
+  }
+  const key = typeof raw.key === 'string' ? raw.key.trim() : '';
+  if (!SETTING_KEY_PATTERN.test(key)) {
+    errors.push(`${path}.key 必须为 1-64 位字母数字与 ._- 组合`);
+  } else if (seenKeys.has(key)) {
+    errors.push(`${path}.key 重复：${key}`);
+  }
+  seenKeys.add(key);
+  const type = typeof raw.type === 'string' ? (raw.type as SettingsFieldType) : undefined;
+  if (!type || !SETTINGS_FIELD_TYPES.includes(type)) {
+    errors.push(`${path}.type 必须是 ${SETTINGS_FIELD_TYPES.join('/')} 之一`);
+  }
+  const label = typeof raw.label === 'string' ? raw.label.trim() : '';
+  if (!label || label.length > 64) errors.push(`${path}.label 必填且不超过 64 字符`);
+  for (const textKey of ['description', 'placeholder'] as const) {
+    if (raw[textKey] !== undefined && typeof raw[textKey] !== 'string') {
+      errors.push(`${path}.${textKey} 必须是字符串`);
+    }
+  }
+  if (raw.maxLength !== undefined && (!isFiniteNumber(raw.maxLength) || raw.maxLength <= 0)) {
+    errors.push(`${path}.maxLength 必须是正数`);
+  }
+  if (raw.rows !== undefined && (!isFiniteNumber(raw.rows) || raw.rows <= 0)) {
+    errors.push(`${path}.rows 必须是正数`);
+  }
+  if (type === 'number' || type === 'range') {
+    for (const numKey of ['min', 'max', 'step'] as const) {
+      if (raw[numKey] !== undefined && !isFiniteNumber(raw[numKey])) {
+        errors.push(`${path}.${numKey} 必须是数字`);
+      }
+    }
+    if (type === 'range') {
+      if (raw.min === undefined || raw.max === undefined) {
+        errors.push(`${path} 的 range 字段必须声明 min 与 max`);
+      }
+    }
+  }
+  let options: SettingsField['options'];
+  if (type === 'select') {
+    if (!Array.isArray(raw.options) || raw.options.length === 0) {
+      errors.push(`${path}.options 必填且不能为空`);
+    } else if (raw.options.length > 50) {
+      errors.push(`${path}.options 最多 50 项`);
+    } else {
+      options = [];
+      const seenValues = new Set<string>();
+      raw.options.forEach((option, index) => {
+        if (!isPlainObject(option)) {
+          errors.push(`${path}.options[${index}] 必须是对象`);
+          return;
+        }
+        const value = typeof option.value === 'string' ? option.value : '';
+        const optionLabel = typeof option.label === 'string' ? option.label.trim() : '';
+        if (!value || !optionLabel) {
+          errors.push(`${path}.options[${index}] 需要 value 与 label`);
+          return;
+        }
+        if (seenValues.has(value)) {
+          errors.push(`${path}.options[${index}].value 重复：${value}`);
+          return;
+        }
+        seenValues.add(value);
+        options!.push({ value, label: optionLabel });
+      });
+    }
+  }
+  if (raw.default !== undefined) {
+    const expected = type === 'boolean' ? 'boolean' : type === 'number' || type === 'range' ? 'number' : 'string';
+    if (typeof raw.default !== expected) {
+      errors.push(`${path}.default 类型必须是 ${expected}`);
+    }
+  }
+  if (errors.length > 0) return null;
+  const field: SettingsField = { key, type: type as SettingsFieldType, label };
+  if (typeof raw.description === 'string') field.description = raw.description;
+  if (typeof raw.placeholder === 'string') field.placeholder = raw.placeholder;
+  if (raw.default !== undefined) field.default = raw.default as string | number | boolean;
+  for (const numKey of ['min', 'max', 'step'] as const) {
+    if (isFiniteNumber(raw[numKey])) field[numKey] = raw[numKey];
+  }
+  if (isFiniteNumber(raw.maxLength)) field.maxLength = raw.maxLength;
+  if (isFiniteNumber(raw.rows)) field.rows = raw.rows;
+  if (options) field.options = options;
+  return field;
+}
+
+/** 校验插件设置契约；非法时返回 undefined 并收集错误。 */
+export function validatePluginSettingsSchema(
+  raw: unknown,
+  errors: string[],
+): PluginSettingsSchema | undefined {
+  if (!isPlainObject(raw)) {
+    errors.push('settings 必须是对象');
+    return undefined;
+  }
+  const version = raw.version === undefined ? 1 : raw.version;
+  if (!isFiniteNumber(version) || version < 1) errors.push('settings.version 必须是正整数');
+  if (!Array.isArray(raw.sections) || raw.sections.length === 0) {
+    errors.push('settings.sections 必填且不能为空');
+    return undefined;
+  }
+  if (raw.sections.length > 20) errors.push('settings.sections 最多 20 项');
+  const sections: SettingsSection[] = [];
+  const seenSectionIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  raw.sections.forEach((item, index) => {
+    const path = `settings.sections[${index}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${path} 必须是对象`);
+      return;
+    }
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!SETTING_KEY_PATTERN.test(id)) errors.push(`${path}.id 必须为 1-64 位字母数字与 ._- 组合`);
+    else if (seenSectionIds.has(id)) errors.push(`${path}.id 重复：${id}`);
+    seenSectionIds.add(id);
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title || title.length > 64) errors.push(`${path}.title 必填且不超过 64 字符`);
+    if (item.description !== undefined && typeof item.description !== 'string') {
+      errors.push(`${path}.description 必须是字符串`);
+    }
+    if (!Array.isArray(item.fields) || item.fields.length === 0) {
+      errors.push(`${path}.fields 必填且不能为空`);
+      return;
+    }
+    if (item.fields.length > 50) errors.push(`${path}.fields 最多 50 项`);
+    const fields: SettingsField[] = [];
+    item.fields.forEach((field, fieldIndex) => {
+      const parsed = validateSettingsField(
+        field,
+        `${path}.fields[${fieldIndex}]`,
+        errors,
+        seenKeys,
+      );
+      if (parsed) fields.push(parsed);
+    });
+    const section: SettingsSection = { id, title, fields };
+    if (typeof item.description === 'string') section.description = item.description;
+    sections.push(section);
+  });
+  if (errors.length > 0) return undefined;
+  return { version: version as number, sections };
 }
 
 export type ManifestValidationResult =
@@ -123,6 +298,7 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
     }
   }
 
+  const settings = raw.settings === undefined ? undefined : validatePluginSettingsSchema(raw.settings, errors);
   const workArea = validateWorkArea(raw.workArea, errors);
   if (raw.dynamicWorkArea !== undefined && typeof raw.dynamicWorkArea !== 'boolean') {
     errors.push('dynamicWorkArea 必须是布尔值');
@@ -140,6 +316,7 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
     version,
     identifiers,
     ...(permissions.length > 0 ? { permissions } : {}),
+    ...(settings ? { settings } : {}),
     ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
     ...(typeof raw.author === 'string' ? { author: raw.author } : {}),
     ...(typeof raw.icon === 'string' ? { icon: raw.icon } : {}),

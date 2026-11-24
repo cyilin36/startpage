@@ -1,23 +1,198 @@
 /**
- * 插件设置面板：集中展示各插件在 `data.settings` 中的设置项。
+ * 插件设置面板：按插件分栏，按插件声明的设置契约渲染图形化表单。
  *
- * 每个插件一个分栏：名称、生效开关、设置数据（JSON 编辑）与保存按钮；
- * 关联插件不存在时标记为孤立项，并提供删除入口。设置数据由插件写入，
- * 用户在此统一查看与启停。
+ * 数据流：插件在清单 `settings` 中声明契约 → 核心把它传给本面板 →
+ * 面板渲染表单 → 保存时按点路径写回 `pluginSettings[id].data`。
+ * 插件也可通过 `ctx.data.settings` 自行读写同一份数据。
  */
-import type { HostState, PluginConfig, PluginSettingsEntryView } from '@shared';
+import {
+  cloneSettingsData,
+  coerceFieldValue,
+  defaultFieldValue,
+  isHexColor,
+  readFieldValue,
+  setSettingValue,
+} from '@shared';
+import type {
+  HostState,
+  PluginConfig,
+  PluginSettingsEntryView,
+  SettingsField,
+} from '@shared';
 import type { Panel, UiContext } from '../context';
 import { el, messageOf, setBusy } from '../dom';
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+interface FieldControl {
+  node: HTMLElement;
+  field: SettingsField;
+  read(): unknown;
+  setDefault(): void;
 }
 
-function statusNode(): HTMLElement {
-  const node = el('span', 'sp-muted');
-  node.dataset.role = 'entry-status';
-  node.setAttribute('role', 'status');
+function badge(text: string, tone: 'warn' | 'muted' | 'info'): HTMLElement {
+  const node = el('span', `sp-badge sp-badge-${tone}`, text);
   return node;
+}
+
+function renderField(field: SettingsField, data: PluginConfig): FieldControl {
+  const wrapper = el('div', 'sp-field');
+  wrapper.dataset.fieldKey = field.key;
+
+  const label = el('label', 'sp-field-label', field.label);
+  const controlId = `sp-field-${field.key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+  label.htmlFor = controlId;
+  wrapper.appendChild(label);
+  if (field.description) {
+    const desc = el('p', 'sp-field-desc', field.description);
+    wrapper.appendChild(desc);
+  }
+  const control = el('div', 'sp-field-control');
+  wrapper.appendChild(control);
+
+  let read: () => unknown;
+  let setDefault: () => void;
+  const current = readFieldValue(data, field);
+
+  switch (field.type) {
+    case 'boolean': {
+      const switchLabel = el('label', 'sp-switch');
+      const input = el('input', 'sp-switch-input');
+      input.type = 'checkbox';
+      input.id = controlId;
+      input.checked = Boolean(current);
+      const slider = el('span', 'sp-switch-slider');
+      const text = el('span', undefined, input.checked ? '开启' : '关闭');
+      input.addEventListener('change', () => {
+        text.textContent = input.checked ? '开启' : '关闭';
+      });
+      switchLabel.append(input, slider, text);
+      control.appendChild(switchLabel);
+      read = () => input.checked;
+      setDefault = () => {
+        input.checked = Boolean(defaultFieldValue(field));
+        text.textContent = input.checked ? '开启' : '关闭';
+      };
+      break;
+    }
+    case 'select': {
+      const select = el('select', 'sp-select');
+      select.id = controlId;
+      for (const option of field.options ?? []) {
+        const node = el('option', undefined, option.label);
+        node.value = option.value;
+        select.appendChild(node);
+      }
+      select.value = String(current);
+      if (select.value !== String(current)) select.value = field.options?.[0]?.value ?? '';
+      control.appendChild(select);
+      read = () => select.value;
+      setDefault = () => {
+        select.value = String(defaultFieldValue(field));
+      };
+      break;
+    }
+    case 'number':
+    case 'range': {
+      if (field.type === 'range') {
+        const row = el('div', 'sp-range-row');
+        const input = el('input', 'sp-range');
+        input.type = 'range';
+        input.id = controlId;
+        if (field.min !== undefined) input.min = String(field.min);
+        if (field.max !== undefined) input.max = String(field.max);
+        if (field.step !== undefined) input.step = String(field.step);
+        input.value = String(current);
+        const output = el('output', 'sp-range-value', String(current));
+        input.addEventListener('input', () => {
+          output.textContent = input.value;
+        });
+        row.append(input, output);
+        control.appendChild(row);
+        read = () => Number(input.value);
+        setDefault = () => {
+          input.value = String(defaultFieldValue(field));
+          output.textContent = input.value;
+        };
+        break;
+      }
+      const input = el('input', 'sp-input');
+      input.type = 'number';
+      input.id = controlId;
+      if (field.min !== undefined) input.min = String(field.min);
+      if (field.max !== undefined) input.max = String(field.max);
+      if (field.step !== undefined) input.step = String(field.step);
+      input.value = String(current);
+      control.appendChild(input);
+      read = () => (input.value.trim() === '' ? Number.NaN : Number(input.value));
+      setDefault = () => {
+        input.value = String(defaultFieldValue(field));
+      };
+      break;
+    }
+    case 'textarea': {
+      const textarea = el('textarea', 'sp-textarea');
+      textarea.id = controlId;
+      textarea.rows = field.rows ?? 4;
+      if (field.placeholder) textarea.placeholder = field.placeholder;
+      if (field.maxLength !== undefined) textarea.maxLength = field.maxLength;
+      textarea.value = String(current);
+      control.appendChild(textarea);
+      read = () => textarea.value;
+      setDefault = () => {
+        textarea.value = String(defaultFieldValue(field));
+      };
+      break;
+    }
+    case 'color': {
+      const row = el('div', 'sp-color-row');
+      const swatch = el('span', 'sp-color-swatch');
+      swatch.style.setProperty('background', String(current) || 'transparent');
+      const input = el('input', 'sp-input');
+      input.type = 'text';
+      input.id = controlId;
+      if (field.placeholder) input.placeholder = field.placeholder;
+      input.value = String(current);
+      input.addEventListener('input', () => {
+        swatch.style.setProperty('background', input.value || 'transparent');
+      });
+      let picker: HTMLInputElement | null = null;
+      if (isHexColor(String(current)) || !String(current)) {
+        picker = el('input', 'sp-color-picker');
+        picker.type = 'color';
+        picker.setAttribute('aria-label', `${field.label} 颜色选择器`);
+        picker.value = isHexColor(input.value) ? input.value : '#000000';
+        picker.addEventListener('input', () => {
+          input.value = picker!.value;
+          swatch.style.setProperty('background', input.value);
+        });
+      }
+      row.append(swatch, input);
+      if (picker) row.appendChild(picker);
+      control.appendChild(row);
+      read = () => input.value;
+      setDefault = () => {
+        input.value = String(defaultFieldValue(field));
+        swatch.style.setProperty('background', input.value || 'transparent');
+      };
+      break;
+    }
+    default: {
+      const input = el('input', 'sp-input');
+      input.type = 'text';
+      input.id = controlId;
+      if (field.placeholder) input.placeholder = field.placeholder;
+      if (field.maxLength !== undefined) input.maxLength = field.maxLength;
+      input.value = String(current);
+      control.appendChild(input);
+      read = () => input.value;
+      setDefault = () => {
+        input.value = String(defaultFieldValue(field));
+      };
+      break;
+    }
+  }
+
+  return { node: wrapper, field, read, setDefault };
 }
 
 export function createPluginSettingsPanel(ctx: UiContext): Panel {
@@ -31,93 +206,197 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-panel-desc',
-      '集中管理各插件存入设置数据的内容。关闭开关后该项设置不生效；关联插件不存在时显示为孤立项，可删除。',
+      '按插件分栏，依据插件声明的设置契约渲染表单。关闭分栏开关后该插件设置不生效；关联插件不存在时显示为孤立项。',
     ),
   );
   head.append(headText);
 
-  const body = el('div', 'sp-plugin-settings-body');
-  body.dataset.role = 'plugin-settings-list';
-  element.append(head, body);
+  const layout = el('div', 'sp-settings-layout');
+  const nav = el('nav', 'sp-settings-nav');
+  nav.setAttribute('role', 'tablist');
+  nav.setAttribute('aria-orientation', 'vertical');
+  nav.setAttribute('aria-label', '插件设置分栏');
+  const main = el('div', 'sp-settings-main');
+  main.setAttribute('role', 'tabpanel');
+  layout.append(nav, main);
+  element.append(head, layout);
 
-  function renderEntry(entry: PluginSettingsEntryView): HTMLElement {
-    const card = el('section', 'sp-settings-card');
-    card.dataset.settingsId = entry.pluginId;
+  let selectedId: string | null = null;
 
-    const cardHead = el('div', 'sp-settings-head');
-    const title = el('div', 'sp-settings-title');
-    title.append(
-      el('strong', undefined, entry.name),
-      el('code', 'sp-chip', entry.pluginId),
-    );
-    if (!entry.exists) {
-      const orphan = el('span', 'sp-badge sp-badge-warn', '孤立');
-      orphan.title = '关联插件不存在，可删除该设置项';
-      title.appendChild(orphan);
-    } else if (!entry.pluginEnabled) {
-      title.appendChild(el('span', 'sp-badge sp-badge-muted', '插件已禁用'));
+  function ensureSelection(entries: readonly PluginSettingsEntryView[]): PluginSettingsEntryView | null {
+    if (entries.length === 0) return null;
+    const current = entries.find((entry) => entry.pluginId === selectedId);
+    if (current) return current;
+    const fallback = entries.find((entry) => entry.exists) ?? entries[0] ?? null;
+    selectedId = fallback ? fallback.pluginId : null;
+    return fallback;
+  }
+
+  function renderNav(entries: readonly PluginSettingsEntryView[]): void {
+    nav.replaceChildren();
+    for (const entry of entries) {
+      const button = el('button', 'sp-settings-nav-item');
+      button.type = 'button';
+      button.dataset.settingsNav = entry.pluginId;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(entry.pluginId === selectedId));
+      button.classList.toggle('sp-settings-nav-active', entry.pluginId === selectedId);
+
+      const name = el('span', 'sp-settings-nav-name', entry.name);
+      button.appendChild(name);
+      if (!entry.exists) button.appendChild(badge('孤立', 'warn'));
+      else if (!entry.enabled) button.appendChild(badge('未生效', 'muted'));
+      if (!entry.schema) button.appendChild(badge('无契约', 'info'));
+
+      button.addEventListener('click', () => {
+        selectedId = entry.pluginId;
+        const state = host.getState();
+        render(state);
+      });
+      nav.appendChild(button);
     }
-    cardHead.appendChild(title);
+  }
 
-    const toggleLabel = el('label', 'sp-switch');
-    const toggle = el('input', 'sp-switch-input');
-    toggle.type = 'checkbox';
-    toggle.checked = entry.enabled;
-    toggle.disabled = !entry.exists;
-    toggle.dataset.action = 'settings-enabled';
-    toggle.setAttribute('aria-label', `启用设置：${entry.name}`);
-    const slider = el('span', 'sp-switch-slider');
-    const toggleText = el('span', undefined, entry.enabled ? '设置生效' : '设置不生效');
-    toggle.addEventListener('change', () => {
-      const next = toggle.checked;
-      toggleText.textContent = next ? '设置生效' : '设置不生效';
-      void host
-        .setPluginSettingsEnabled(entry.pluginId, next)
-        .then(() => ctx.refresh())
-        .catch((error: unknown) => {
-          toggle.checked = !next;
-          toggleText.textContent = !next ? '设置生效' : '设置不生效';
-          ctx.toast(`更新设置开关失败：${messageOf(error)}`, 'error');
+  function renderHeader(entry: PluginSettingsEntryView): HTMLElement {
+    const header = el('div', 'sp-settings-card-head');
+    const title = el('div', 'sp-settings-title');
+    title.append(el('strong', undefined, entry.name), el('code', 'sp-chip', entry.pluginId));
+    if (!entry.exists) title.appendChild(badge('孤立', 'warn'));
+    else if (!entry.pluginEnabled) title.appendChild(badge('插件已禁用', 'muted'));
+    header.appendChild(title);
+
+    if (entry.exists) {
+      const switchLabel = el('label', 'sp-switch');
+      const input = el('input', 'sp-switch-input');
+      input.type = 'checkbox';
+      input.checked = entry.enabled;
+      input.dataset.action = 'settings-enabled';
+      input.setAttribute('aria-label', `启用设置：${entry.name}`);
+      const slider = el('span', 'sp-switch-slider');
+      const text = el('span', undefined, entry.enabled ? '设置生效' : '设置不生效');
+      input.addEventListener('change', () => {
+        const next = input.checked;
+        text.textContent = next ? '设置生效' : '设置不生效';
+        void host
+          .setPluginSettingsEnabled(entry.pluginId, next)
+          .then(() => ctx.refresh())
+          .catch((error: unknown) => {
+            input.checked = !next;
+            text.textContent = !next ? '设置生效' : '设置不生效';
+            ctx.toast(`更新设置开关失败：${messageOf(error)}`, 'error');
+          });
+      });
+      switchLabel.append(input, slider, text);
+      header.appendChild(switchLabel);
+    }
+    return header;
+  }
+
+  function renderOrphan(entry: PluginSettingsEntryView): HTMLElement {
+    const box = el('div', 'sp-settings-notice');
+    box.append(
+      el('p', undefined, '关联插件不存在，该设置项不会生效，可删除。'),
+    );
+    const remove = el('button', 'sp-btn sp-btn-sm sp-btn-danger', '删除孤立设置');
+    remove.type = 'button';
+    remove.dataset.action = 'delete-settings';
+    remove.addEventListener('click', () => {
+      void (async () => {
+        const confirmed = await ctx.confirm({
+          title: '删除孤立设置',
+          message: `插件「${entry.name}」（${entry.pluginId}）不存在，确认删除其设置项？此操作不可撤销。`,
+          confirmLabel: '删除',
+          danger: true,
         });
+        if (!confirmed) return;
+        try {
+          await host.deletePluginSettings(entry.pluginId);
+          selectedId = null;
+          ctx.toast('孤立设置已删除', 'success');
+          ctx.refresh();
+        } catch (error) {
+          ctx.toast(`删除失败：${messageOf(error)}`, 'error');
+        }
+      })();
     });
-    toggleLabel.append(toggle, slider, toggleText);
-    if (entry.exists) cardHead.appendChild(toggleLabel);
+    box.appendChild(remove);
+    return box;
+  }
 
-    card.appendChild(cardHead);
+  function renderForm(entry: PluginSettingsEntryView): void {
+    main.replaceChildren();
+    main.dataset.settingsId = entry.pluginId;
+    main.appendChild(renderHeader(entry));
 
-    const editorLabel = el('label', 'sp-label', '设置数据（JSON 对象）');
-    const editorId = `sp-settings-data-${entry.pluginId}`;
-    editorLabel.htmlFor = editorId;
-    const editor = el('textarea', 'sp-textarea sp-textarea-sm');
-    editor.id = editorId;
-    editor.dataset.role = 'settings-data';
-    editor.spellcheck = false;
-    editor.value = JSON.stringify(entry.data, null, 2);
-    editor.disabled = !entry.exists;
-    card.append(editorLabel, editor);
+    if (!entry.exists) {
+      main.appendChild(renderOrphan(entry));
+      return;
+    }
+    if (!entry.schema) {
+      main.appendChild(
+        el(
+          'p',
+          'sp-settings-notice sp-muted',
+          '该插件未声明设置契约（manifest.settings），因此没有可在此渲染的图形化设置项。',
+        ),
+      );
+      return;
+    }
+
+    const status = el('span', 'sp-muted');
+    status.dataset.role = 'entry-status';
+    status.setAttribute('role', 'status');
+
+    const controls: FieldControl[] = [];
+    const form = el('div', 'sp-settings-sections');
+    for (const section of entry.schema.sections) {
+      const fieldset = el('fieldset', 'sp-settings-section');
+      fieldset.dataset.sectionId = section.id;
+      fieldset.appendChild(el('legend', 'sp-settings-section-title', section.title));
+      if (section.description) {
+        fieldset.appendChild(el('p', 'sp-settings-section-desc', section.description));
+      }
+      const fields: SettingsField[] = section.fields;
+      for (const field of fields) {
+        const control = renderField(field, entry.data);
+        controls.push(control);
+        fieldset.appendChild(control.node);
+      }
+      form.appendChild(fieldset);
+    }
+    main.appendChild(form);
 
     const actions = el('div', 'sp-row sp-settings-actions');
-    const status = statusNode();
-    const save = el('button', 'sp-btn sp-btn-sm sp-btn-primary', '保存');
+    const save = el('button', 'sp-btn sp-btn-primary', '保存');
     save.type = 'button';
     save.dataset.action = 'save-settings-data';
-    save.disabled = !entry.exists;
+    const reset = el('button', 'sp-btn sp-btn-sm', '恢复默认值');
+    reset.type = 'button';
+    reset.dataset.action = 'reset-settings-defaults';
+    reset.addEventListener('click', () => {
+      for (const control of controls) control.setDefault();
+      status.textContent = '已填入默认值，点击保存后生效';
+    });
     save.addEventListener('click', () => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(editor.value || '{}');
-      } catch (error) {
-        status.textContent = `JSON 解析失败：${messageOf(error)}`;
-        return;
+      const data = cloneSettingsData(entry.data);
+      const errors: string[] = [];
+      for (const control of controls) {
+        const coerced = coerceFieldValue(control.field, control.read());
+        if (!coerced.ok) {
+          errors.push(coerced.error);
+          continue;
+        }
+        setSettingValue(data, control.field.key, coerced.value);
       }
-      if (!isPlainObject(parsed)) {
-        status.textContent = '设置数据必须是 JSON 对象';
+      if (errors.length > 0) {
+        status.textContent = errors.slice(0, 3).join('；');
+        ctx.toast('请检查设置项', 'error');
         return;
       }
       setBusy(save, true, '保存中…');
       status.textContent = '';
       void host
-        .setPluginSettingsData(entry.pluginId, parsed as PluginConfig)
+        .setPluginSettingsData(entry.pluginId, data)
         .then(() => {
           status.textContent = '已保存';
           ctx.toast('设置已保存', 'success');
@@ -128,48 +407,27 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
         })
         .finally(() => setBusy(save, false));
     });
-    actions.append(save);
-
-    if (!entry.exists) {
-      const remove = el('button', 'sp-btn sp-btn-sm sp-btn-danger', '删除孤立设置');
-      remove.type = 'button';
-      remove.dataset.action = 'delete-settings';
-      remove.addEventListener('click', () => {
-        void (async () => {
-          const confirmed = await ctx.confirm({
-            title: '删除孤立设置',
-            message: `插件「${entry.name}」（${entry.pluginId}）不存在，确认删除其设置项？此操作不可撤销。`,
-            confirmLabel: '删除',
-            danger: true,
-          });
-          if (!confirmed) return;
-          try {
-            await host.deletePluginSettings(entry.pluginId);
-            ctx.toast('孤立设置已删除', 'success');
-            ctx.refresh();
-          } catch (error) {
-            ctx.toast(`删除失败：${messageOf(error)}`, 'error');
-          }
-        })();
-      });
-      actions.appendChild(remove);
-    }
-
-    actions.appendChild(status);
-    card.appendChild(actions);
-    return card;
+    actions.append(save, reset, status);
+    main.appendChild(actions);
   }
 
-  function refresh(state: HostState): void {
-    body.replaceChildren();
+  function render(state: HostState): void {
     const entries = state.settings?.entries ?? [];
+    nav.replaceChildren();
+    main.replaceChildren();
     if (entries.length === 0) {
       const empty = el('div', 'sp-empty', '当前没有插件设置项。');
       empty.dataset.role = 'plugin-settings-empty';
-      body.appendChild(empty);
+      main.appendChild(empty);
       return;
     }
-    for (const entry of entries) body.appendChild(renderEntry(entry));
+    const selected = ensureSelection(entries);
+    renderNav(entries);
+    if (selected) renderForm(selected);
+  }
+
+  function refresh(state: HostState): void {
+    render(state);
   }
 
   return { element, refresh, activate: refresh };

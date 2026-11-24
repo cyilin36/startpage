@@ -31,6 +31,78 @@ const manifest: PluginManifest = {
   identifiers: ['background'],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: false,
+  settings: {
+    version: 1,
+    sections: [
+      {
+        id: 'appearance',
+        title: '背景外观',
+        description: '设置背景的呈现方式与配色。',
+        fields: [
+          {
+            key: 'background.type',
+            type: 'select',
+            label: '背景类型',
+            options: [
+              { value: 'theme', label: '跟随主题' },
+              { value: 'gradient', label: '渐变' },
+              { value: 'solid', label: '纯色' },
+              { value: 'image', label: '图片' },
+            ],
+            default: 'theme',
+          },
+          { key: 'background.color', type: 'color', label: '纯色颜色', default: '#0f172a' },
+          {
+            key: 'background.gradientFrom',
+            type: 'color',
+            label: '渐变起始色',
+            default: '#0f172a',
+          },
+          {
+            key: 'background.gradientTo',
+            type: 'color',
+            label: '渐变结束色',
+            default: '#1e293b',
+          },
+          {
+            key: 'background.gradientAngle',
+            type: 'number',
+            label: '渐变角度（deg）',
+            min: 0,
+            max: 360,
+            step: 1,
+            default: 135,
+          },
+          {
+            key: 'background.imageUrl',
+            type: 'text',
+            label: '图片地址',
+            description: '仅支持 http(s) 地址。',
+            placeholder: 'https://example.com/bg.jpg',
+            default: '',
+          },
+          {
+            key: 'background.blur',
+            type: 'number',
+            label: '图片模糊（px）',
+            min: 0,
+            max: 40,
+            step: 1,
+            default: 12,
+          },
+          {
+            key: 'background.overlay',
+            type: 'range',
+            label: '遮罩不透明度',
+            min: 0,
+            max: 1,
+            step: 0.05,
+            default: 0.35,
+          },
+        ],
+      },
+    ],
+  },
 };
 
 const BACKGROUND_TYPE_LABELS: ReadonlyArray<readonly [BackgroundType, string]> = [
