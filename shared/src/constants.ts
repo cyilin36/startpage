@@ -25,6 +25,12 @@ export const LIMITS = {
   urlLength: 2048,
   /** 单次镜像插件体积上限（字节）。 */
   pluginBytes: 2 * 1024 * 1024,
+  /** 单个仓库索引文件体积上限（字节）。 */
+  repositoryIndexBytes: 256 * 1024,
+  /** 单个插件信息文件体积上限（字节）。 */
+  pluginInfoBytes: 64 * 1024,
+  /** 仓库预览缓存的插件总量上限（字节）。 */
+  repositoryBytes: 32 * 1024 * 1024,
   /** 单个图标代理响应上限（字节）。 */
   iconBytes: 512 * 1024,
   /** 导航快照保留数量。 */
@@ -96,6 +102,13 @@ export const DEFAULT_ENABLED_PLUGIN_IDS: readonly string[] = [...BASE_LAYER_PLUG
 export function findBuiltin(id: string): BuiltinPluginDescriptor | undefined {
   return BUILTIN_PLUGINS.find((p) => p.id === id);
 }
+
+/** 仓库索引文件名：放在仓库根目录，声明仓库内可安装的插件。 */
+export const REPOSITORY_INDEX_FILE = 'startpage-plugins.json';
+/** 插件信息文件名：与入口文件同目录，声明展示信息。 */
+export const PLUGIN_INFO_FILE = 'plugin.json';
+/** 仓库索引结构版本。 */
+export const REPOSITORY_SCHEMA_VERSION = 1;
 
 /** 主题持久化键。 */
 export const THEME_STORAGE_KEY = 'startpage.theme';

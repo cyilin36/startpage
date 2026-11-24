@@ -9,6 +9,7 @@
  */
 import { BASE_LAYER_PLUGIN_IDS, BUILTIN_PLUGINS, isBaseLayerPlugin } from './constants';
 import { normalizeManifest } from './manifest';
+import { normalizePluginInfo, normalizePluginOrigin } from './repository';
 import { createDefaultNav, isPlainObject, normalizeNavData } from './nav';
 import { CONFIG_SCHEMA_VERSION, NAV_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION } from './types';
 import type {
@@ -55,6 +56,8 @@ export function ensureBaseLayerPlugins(plugins: readonly PluginEntry[]): PluginE
       entry: existing?.entry ?? descriptor.entry,
     };
     if (existing?.manifest) entry.manifest = existing.manifest;
+    if (existing?.info) entry.info = existing.info;
+    if (existing?.origin) entry.origin = existing.origin;
     return entry;
   });
   const extras = plugins.filter((plugin) => !isBaseLayerPlugin(plugin.id));
@@ -127,12 +130,16 @@ export function normalizePlugins(raw: unknown): PluginEntry[] {
         ? item.entry.trim()
         : builtin?.entry;
     const manifest = normalizeManifest(item.manifest);
+    const info = normalizePluginInfo(item.info);
+    const origin = normalizePluginOrigin(item.origin);
     plugins.push({
       id,
       enabled,
       source,
       ...(entry ? { entry } : {}),
       ...(manifest ? { manifest } : {}),
+      ...(info ? { info } : {}),
+      ...(origin ? { origin } : {}),
     });
   }
   return plugins;

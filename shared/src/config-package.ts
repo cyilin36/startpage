@@ -2,6 +2,7 @@
  * 全局配置包（导入 / 导出）构造与校验。
  */
 import { normalizeManifest } from './manifest';
+import { normalizePluginInfo, normalizePluginOrigin } from './repository';
 import { isPlainObject, normalizeNavData, validateNavData } from './nav';
 import { BUILTIN_PLUGINS } from './constants';
 import { CONFIG_SCHEMA_VERSION } from './types';
@@ -24,6 +25,8 @@ export function buildConfigPackage(state: ServerState, now = new Date()): Global
       source: plugin.source,
       ...(plugin.entry ? { entry: plugin.entry } : {}),
       ...(plugin.manifest ? { manifest: plugin.manifest } : {}),
+      ...(plugin.info ? { info: plugin.info } : {}),
+      ...(plugin.origin ? { origin: plugin.origin } : {}),
     })),
     pluginConfigs: Object.fromEntries(
       Object.entries(state.settings.pluginSettings).map(([id, entry]) => [
@@ -71,12 +74,16 @@ function normalizePluginEntries(raw: unknown, errors: string[], warnings: string
     }
     const entry = typeof item.entry === 'string' && item.entry.trim() ? item.entry.trim() : builtin?.entry;
     const manifest = normalizeManifest(item.manifest);
+    const info = normalizePluginInfo(item.info);
+    const origin = normalizePluginOrigin(item.origin);
     plugins.push({
       id,
       enabled: item.enabled === true,
       source: source || 'builtin',
       ...(entry ? { entry } : {}),
       ...(manifest ? { manifest } : {}),
+      ...(info ? { info } : {}),
+      ...(origin ? { origin } : {}),
     });
   });
   return plugins;

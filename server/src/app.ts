@@ -34,6 +34,7 @@ import type {
   NavData,
   PluginConfig,
   PluginEntry,
+  PluginInfo,
   ServerState,
   SnapshotKind,
 } from '@shared';
@@ -57,6 +58,7 @@ import {
 } from './http';
 import { proxyIcon } from './icons';
 import { isRemoteHttpSource, isSafeSameOriginEntry, mirrorPlugin } from './mirror';
+import { RepositoryManager } from './repository';
 import { DataStore, isSnapshotKind, isValidSnapshotId } from './store';
 import { StaticHandler } from './static';
 import type { EmbeddedAssets } from './types';
@@ -75,6 +77,7 @@ interface AppDependencies {
   store: DataStore;
   auth: AuthManager;
   staticAssets: StaticHandler;
+  repository: RepositoryManager;
   fetchImpl: typeof fetch;
   ready: Promise<void>;
 }
@@ -191,6 +194,34 @@ function patchPluginEntry(entry: PluginEntry, body: Record<string, unknown>): Pl
   return next;
 }
 
+/** 简单比较点分版本号：返回 1 表示 a 高于 b，-1 表示低于，0 表示相同或无法比较。 */
+function compareVersions(a: string | undefined, b: string | undefined): number {
+  if (!a || !b) return 0;
+  const parse = (value: string): number[] =>
+    value
+      .replace(/^v/i, '')
+      .split(/[.+-]/)
+      .map((part) => Number.parseInt(part, 10))
+      .filter((part) => Number.isFinite(part));
+  const left = parse(a);
+  const right = parse(b);
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const x = left[index] ?? 0;
+    const y = right[index] ?? 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+/** 仓库安装响应的插件项。 */
+interface RepositoryInstallPluginItem {
+  id: string;
+  entryPath: string;
+  entry: string;
+  info?: PluginInfo;
+}
+
 function parsePluginConfig(raw: unknown): PluginConfig {
   if (!isPlainObject(raw)) throw new HttpError(400, 'config 必须是对象');
   const size = byteLength(raw);
@@ -265,6 +296,38 @@ async function applyImport(
   const nextPlugins: PluginEntry[] = [];
   for (const entry of pkg.plugins) {
     const source = entry.source;
+    // git 来源按记录的仓库与路径重新拉取，不能当作单文件脚本镜像。
+    if (entry.origin?.kind === 'git' && entry.origin.repo) {
+      try {
+        const ref = entry.origin.ref;
+        const repoSource = ref ? `${entry.origin.repo}#${ref}` : entry.origin.repo;
+        const catalog = await deps.repository.preview(repoSource);
+        const target = catalog.plugins.find(
+          (item) =>
+            item.id === entry.id &&
+            (!entry.origin?.path || item.entryPath === entry.origin.path),
+        );
+        if (!target) throw new Error('仓库中未找到该插件');
+        const resolution = deps.repository.resolve(catalog.token, [target.entryPath]);
+        const resolved = resolution.plugins[0];
+        if (!resolved) throw new Error('仓库未返回插件入口');
+        const asset = await deps.store.savePluginAsset(resolved.bytes);
+        nextPlugins.push({
+          ...entry,
+          entry: asset.entry,
+          ...(resolved.info && Object.keys(resolved.info).length > 0
+            ? { info: resolved.info }
+            : {}),
+          origin: { ...entry.origin, commit: resolution.repository.commit },
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        missingPlugins.push(entry.id);
+        warnings.push(`插件 ${entry.id} 从仓库重新拉取失败：${message}，已保留占位`);
+        nextPlugins.push(entry);
+      }
+      continue;
+    }
     if (isRemoteHttpSource(source)) {
       try {
         const mirrored = await mirrorPlugin(
@@ -521,6 +584,64 @@ async function routeRequest(
       MIRROR_TIMEOUT_MS,
     );
     sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+
+  if (pathname === '/api/plugins/repository/preview') {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const body = await readJsonBody(req);
+    if (!isPlainObject(body) || typeof body.source !== 'string') {
+      throw new HttpError(400, 'source 必须是字符串');
+    }
+    const catalog = await deps.repository.preview(body.source);
+    const state = store.getState();
+    const plugins = catalog.plugins.map((item) => {
+      const installed = state.plugins.find((plugin) => plugin.id === item.id);
+      const installedVersion = installed
+        ? installed.manifest?.version ?? installed.info?.version
+        : undefined;
+      return {
+        id: item.id,
+        entryPath: item.entryPath,
+        info: item.info,
+        installed: Boolean(installed),
+        ...(installedVersion ? { installedVersion } : {}),
+        updateAvailable:
+          installedVersion !== undefined
+            ? compareVersions(item.info.version, installedVersion) > 0
+            : false,
+      };
+    });
+    sendJson(res, 200, {
+      ok: true,
+      token: catalog.token,
+      repository: catalog.repository,
+      plugins,
+    });
+    return;
+  }
+
+  if (pathname === '/api/plugins/repository/install') {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const body = await readJsonBody(req);
+    if (!isPlainObject(body) || typeof body.token !== 'string' || !Array.isArray(body.plugins)) {
+      throw new HttpError(400, 'token 必须是字符串，plugins 必须是数组');
+    }
+    if (!body.plugins.every((item): item is string => typeof item === 'string')) {
+      throw new HttpError(400, 'plugins 必须是入口路径字符串数组');
+    }
+    const resolution = deps.repository.resolve(body.token, body.plugins);
+    const plugins: RepositoryInstallPluginItem[] = [];
+    for (const plugin of resolution.plugins) {
+      const asset = await store.savePluginAsset(plugin.bytes);
+      plugins.push({
+        id: plugin.id,
+        entryPath: plugin.entryPath,
+        entry: asset.entry,
+        ...(Object.keys(plugin.info).length > 0 ? { info: plugin.info } : {}),
+      });
+    }
+    sendJson(res, 200, { ok: true, plugins });
     return;
   }
 
@@ -855,10 +976,23 @@ export function createApp(overrides: Partial<AppOptions> = {}): App {
   const auth = new AuthManager(store, options);
   const staticAssets = new StaticHandler(options.staticDir, options.embeddedAssets);
   const fetchImpl = options.fetchImpl ?? fetch;
+  const repository = new RepositoryManager({
+    dataDir: options.dataDir,
+    ...(options.gitRunner ? { runner: options.gitRunner } : {}),
+    ...(options.now ? { now: options.now } : {}),
+  });
   const ready = store.init();
   // 避免未等待 ready 时出现 unhandled rejection；请求与 startServer 会各自报告。
   ready.catch(() => undefined);
-  const deps: AppDependencies = { options, store, auth, staticAssets, fetchImpl, ready };
+  const deps: AppDependencies = {
+    options,
+    store,
+    auth,
+    staticAssets,
+    repository,
+    fetchImpl,
+    ready,
+  };
   const handler = createRequestHandler(deps);
   return {
     handler,

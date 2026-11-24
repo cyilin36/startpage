@@ -19,6 +19,8 @@ import type {
   PluginConfig,
   PluginEntry,
   PluginManifest,
+  RepositoryInstallResponse,
+  RepositoryPreviewResponse,
   ServerState,
   SettingsPackage,
   SnapshotKind,
@@ -264,6 +266,30 @@ export class HttpStartpageApi implements StartpageApi {
       return payload as unknown as MirrorResponse;
     }
     return { ok: false, error: '服务端返回的镜像结果格式异常' };
+  }
+
+  async previewRepository(source: string): Promise<RepositoryPreviewResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.pluginRepositoryPreview, 'POST', {
+      source,
+    });
+    if (isRecord(payload) && payload.ok === true && typeof payload.token === 'string') {
+      return payload as unknown as RepositoryPreviewResponse;
+    }
+    throw new ApiError('服务端返回的仓库预览格式异常', 200);
+  }
+
+  async installRepositoryPlugins(
+    token: string,
+    plugins: string[],
+  ): Promise<RepositoryInstallResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.pluginRepositoryInstall, 'POST', {
+      token,
+      plugins,
+    });
+    if (isRecord(payload) && payload.ok === true && Array.isArray(payload.plugins)) {
+      return payload as unknown as RepositoryInstallResponse;
+    }
+    throw new ApiError('服务端返回的仓库安装格式异常', 200);
   }
 
   async listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]> {

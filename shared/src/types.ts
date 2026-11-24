@@ -150,6 +150,50 @@ export interface PluginManifest {
  */
 export type PluginSource = 'builtin' | string;
 
+/** 插件安装方式。 */
+export type PluginOriginKind = 'builtin' | 'url' | 'git';
+
+/**
+ * 插件展示信息。来源优先级：仓库索引 > 插件信息文件 `plugin.json` > 插件清单。
+ * 核心只做展示与记录，不参与插件运行逻辑。
+ */
+export interface PluginInfo {
+  name?: string;
+  version?: string;
+  description?: string;
+  author?: string;
+  homepage?: string;
+  license?: string;
+  repository?: string;
+  tags?: string[];
+  changelog?: string;
+}
+
+/**
+ * 安装来源记录：用于展示安装方式，并在更新时按原地址重新拉取。
+ *
+ * - `builtin`：随核心分发的内置插件，无单独更新来源。
+ * - `url`：直接安装的远程单文件插件，更新时重新镜像 `source`。
+ * - `git`：从仓库安装，更新时按 `repo` + `ref` 重新拉取 `path` 对应入口。
+ */
+export interface PluginOrigin {
+  kind: PluginOriginKind;
+  /** 原始安装输入（仓库地址或插件脚本地址）。 */
+  source: string;
+  /** git 仓库地址（不含引用）。 */
+  repo?: string;
+  /** git 引用：分支、标签或提交。 */
+  ref?: string;
+  /** git 仓库内入口文件相对路径。 */
+  path?: string;
+  /** 安装时解析到的提交。 */
+  commit?: string;
+  /** 安装时间（ISO 8601）。 */
+  installedAt?: string;
+  /** 最近一次更新时间（ISO 8601）。 */
+  updatedAt?: string;
+}
+
 /** 插件列表条目，由服务端持久化，导出包中同样使用该结构。 */
 export interface PluginEntry {
   id: string;
@@ -160,6 +204,10 @@ export interface PluginEntry {
   entry?: string;
   /** 清单快照：安装时缓存，保证插件缺失时仍可展示占位。 */
   manifest?: PluginManifest;
+  /** 展示信息快照：来自仓库索引、插件信息文件或清单。 */
+  info?: PluginInfo;
+  /** 安装来源记录；旧数据可能缺失。 */
+  origin?: PluginOrigin;
 }
 
 /** 插件运行时状态。 */
@@ -195,6 +243,10 @@ export interface PluginRuntimeView {
   baseLayer: boolean;
   dynamicWorkArea: boolean;
   workArea?: WorkAreaSpec;
+  /** 展示信息（清单与安装信息合并）。 */
+  info?: PluginInfo;
+  /** 安装来源记录。 */
+  origin?: PluginOrigin;
 }
 
 /** 网络环境定义（内网 / 外网 / 自定义）。 */
@@ -414,5 +466,84 @@ export interface InstallResult {
   ok: boolean;
   id?: string;
   entry?: string;
+  error?: string;
+}
+
+/** 仓库索引项：仓库根目录 `startpage-plugins.json` 中的单个插件声明。 */
+export interface RepositoryIndexItem {
+  /** 插件 ID，必须与插件清单一致。 */
+  id: string;
+  /** 入口文件相对路径（`.js`/`.mjs`）。 */
+  entry: string;
+  /** 展示信息，优先于插件信息文件。 */
+  name?: string;
+  description?: string;
+  version?: string;
+  author?: string;
+  homepage?: string;
+  license?: string;
+  tags?: string[];
+  /** 自定义信息文件相对路径；缺省为入口同目录的 `plugin.json`。 */
+  info?: string;
+}
+
+/** 仓库索引文件 `startpage-plugins.json`。 */
+export interface RepositoryIndex {
+  schemaVersion: number;
+  name?: string;
+  description?: string;
+  homepage?: string;
+  plugins: RepositoryIndexItem[];
+}
+
+/** 仓库元信息：预览与安装响应中返回。 */
+export interface RepositoryMeta {
+  /** 规范化后的仓库地址（不含引用）。 */
+  url: string;
+  /** 请求的引用：分支、标签或提交。 */
+  ref?: string;
+  /** 实际解析到的提交。 */
+  commit: string;
+  name?: string;
+  description?: string;
+  homepage?: string;
+}
+
+/** 仓库中可安装的单个插件。 */
+export interface RepositoryCandidate {
+  /** 插件 ID，必须与插件清单一致。 */
+  id: string;
+  /** 仓库内入口文件相对路径。 */
+  entryPath: string;
+  /** 合并后的展示信息（仓库索引 > 信息文件）。 */
+  info: PluginInfo;
+  /** 是否已安装同 ID 插件。 */
+  installed: boolean;
+  /** 已安装版本，未安装时为空。 */
+  installedVersion?: string;
+  /** 仓库版本是否高于已安装版本。 */
+  updateAvailable: boolean;
+}
+
+/** 仓库预览结果：服务端缓存仓库内容，安装时凭 `token` 取用。 */
+export interface RepositoryPreview {
+  token: string;
+  repository: RepositoryMeta;
+  plugins: RepositoryCandidate[];
+}
+
+/** 从仓库安装的结果：成功与失败逐项报告。 */
+export interface RepositoryInstallResult {
+  ok: boolean;
+  installed: string[];
+  errors: string[];
+}
+
+/** 插件更新结果。 */
+export interface PluginUpdateResult {
+  ok: boolean;
+  id?: string;
+  fromVersion?: string;
+  toVersion?: string;
   error?: string;
 }

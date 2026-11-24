@@ -32,6 +32,8 @@
 | DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
 | PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件私有配置 |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
+| POST | `/api/plugins/repository/preview` | `{ source }` 拉取 git 仓库、解析索引并缓存入口内容，返回 `{ ok, token, repository, plugins }` |
+| POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
 | GET | `/api/plugins/assets/:file` | 返回已镜像的插件 JS |
 
 `ServerState`：
@@ -56,6 +58,89 @@
 - `builtin`：内置插件，入口由内置注册表解析为 `/plugins/<id>.js`。
 - `/plugins/xxx.js` 形式的同源相对路径：由静态托管直接分发。
 - `http(s)://…`：安装时由服务端抓取并镜像，`entry` 指向 `/api/plugins/assets/<hash>.js`。
+
+插件条目除 `id`、`enabled`、`source`、`entry` 外还保存：
+
+- `manifest`：安装时的清单快照。
+- `info`：合并后的展示信息 `PluginInfo`（仓库索引 > 信息文件 > 清单）。
+- `origin`：安装来源记录 `{ kind, source, repo?, ref?, path?, commit?, installedAt?, updatedAt? }`，`kind` 为 `builtin`、`url` 或 `git`。
+
+字段含义与更新规则见 [插件仓库](./plugin-repository.md)。
+
+### 插件仓库接口
+
+`POST /api/plugins/repository/preview` 请求：
+
+```json
+{ "source": "https://github.com/user/startpage-plugins#v1.2.0" }
+```
+
+响应：
+
+```json
+{
+  "ok": true,
+  "token": "…",
+  "repository": {
+    "url": "https://github.com/user/startpage-plugins",
+    "ref": "v1.2.0",
+    "commit": "…",
+    "name": "示例插件仓库",
+    "description": "一组起始页扩展插件",
+    "homepage": "https://example.com/plugins"
+  },
+  "plugins": [
+    {
+      "id": "ext-clock",
+      "entryPath": "dist/clock.js",
+      "info": { "name": "时钟", "version": "1.2.0", "author": "示例作者", "tags": ["工具"] },
+      "installed": false,
+      "updateAvailable": false
+    }
+  ]
+}
+```
+
+- `source` 仅支持 `http(s)` 地址，可用 `#引用` 指定分支、标签或提交，不得包含用户名、密码或查询参数。
+- `repository` 中 `ref`、`name`、`description`、`homepage` 可缺省；`commit` 为实际解析到的提交。
+- 插件项中 `installedVersion` 仅在已安装且能取到版本时出现；`updateAvailable` 按仓库版本高于已安装版本判定。
+
+`POST /api/plugins/repository/install` 请求：
+
+```json
+{ "token": "…", "plugins": ["dist/clock.js"] }
+```
+
+响应：
+
+```json
+{
+  "ok": true,
+  "plugins": [
+    {
+      "id": "ext-clock",
+      "entryPath": "dist/clock.js",
+      "entry": "/api/plugins/assets/<hash>.js",
+      "info": { "name": "时钟", "version": "1.2.0" }
+    }
+  ]
+}
+```
+
+- `plugins` 每项为预览响应中的 `entryPath`。
+- 返回的 `entry` 已保存为本地插件资源，浏览器据此装载并校验清单；`info` 可缺省。
+
+错误响应：
+
+| 状态码 | 场景 |
+| --- | --- |
+| `400` | 地址非法、索引缺失或校验失败、入口不在预览中、参数格式错误 |
+| `404` | 预览 token 不存在或已过期 |
+| `413` | 索引、入口、信息文件或单仓库插件总量超过上限 |
+| `502` | 拉取仓库失败 |
+| `503` | 服务器未安装 git |
+
+预览缓存有效期为 10 分钟，最多保留 8 个仓库；token 在有效期内可重复使用。请求体上限与其它 JSON 接口一致。
 
 ## 导航数据
 
@@ -98,6 +183,7 @@
 - `full`：整体替换插件列表、设置数据与导航数据；`nav`：只替换导航数据。
 - 导入前自动生成 `import` 类型快照。
 - 包内插件在当前环境无法恢复时保留占位、标记缺失，不阻断其余部分。
+- 配置包保留插件的 `origin` 与 `info`；`full` 导入时 `git` 来源插件按记录重新拉取，失败则保留占位并给出警告。
 
 ## 图标代理
 

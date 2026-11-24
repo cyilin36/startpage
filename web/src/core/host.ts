@@ -18,6 +18,8 @@ import {
   createDefaultNav,
   findBuiltin,
   isBaseLayerPlugin,
+  mergePluginInfo,
+  pluginInfoFromManifest,
   validateNavData,
   byteSize,
 } from '@shared';
@@ -34,8 +36,12 @@ import type {
   PluginConfig,
   PluginEntry,
   PluginManifest,
+  PluginOrigin,
   PluginRuntimeView,
+  PluginUpdateResult,
   PluginUnmountReason,
+  RepositoryInstallResult,
+  RepositoryPreview,
   ServerState,
   SettingsPanelId,
   SnapshotKind,
@@ -90,6 +96,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   return String(error);
+}
+
+/** 预览结果的仓库地址（含引用），用于记录原始安装输入。 */
+function repositorySource(preview: RepositoryPreview): string {
+  return repositorySourceFor({
+    kind: 'git',
+    source: preview.repository.url,
+    repo: preview.repository.url,
+    ...(preview.repository.ref ? { ref: preview.repository.ref } : {}),
+  });
+}
+
+/** 由安装来源记录还原可重新拉取的仓库地址。 */
+function repositorySourceFor(origin: PluginOrigin): string {
+  if (!origin.repo) return origin.source;
+  return origin.ref ? `${origin.repo}#${origin.ref}` : origin.repo;
+}
+
+/** 推断插件安装来源；旧数据缺少 `origin` 时按来源字符串兼容。 */
+function originOfEntry(entry: PluginEntry): PluginOrigin | undefined {
+  if (entry.origin) return entry.origin;
+  if (entry.source === 'builtin' || findBuiltin(entry.id)) {
+    return { kind: 'builtin', source: 'builtin' };
+  }
+  if (/^https?:\/\//i.test(entry.source)) {
+    return { kind: 'url', source: entry.source };
+  }
+  return undefined;
 }
 
 function resolveStorage(): Storage | null {
@@ -258,7 +292,11 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       baseLayer: isBaseLayerPlugin(entry.id),
       dynamicWorkArea: manifest?.dynamicWorkArea === true,
     };
-    if (manifest?.description) view.description = manifest.description;
+    const info = mergePluginInfo(pluginInfoFromManifest(manifest), entry.info);
+    if (info) view.info = info;
+    if (entry.origin) view.origin = { ...entry.origin };
+    if (info?.description) view.description = info.description;
+    else if (manifest?.description) view.description = manifest.description;
     if (entry.entry) view.entry = entry.entry;
     if (manifest?.workArea) view.workArea = manifest.workArea;
     if (runtime?.error) view.error = { ...runtime.error };
@@ -586,6 +624,226 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     } catch (error) {
       console.warn('[startpage] 插件清单快照保存失败', error);
     }
+  }
+
+  // ---------------------------------------------------------------- 仓库安装与更新
+
+  async previewRepository(source: string): Promise<RepositoryPreview> {
+    const raw = typeof source === 'string' ? source.trim() : '';
+    if (!raw) throw new Error('仓库地址不能为空');
+    return this.api.previewRepository(raw);
+  }
+
+  async installRepository(
+    preview: RepositoryPreview,
+    entryPaths: string[],
+  ): Promise<RepositoryInstallResult> {
+    const paths = [...new Set((entryPaths ?? []).map((path) => String(path).trim()).filter(Boolean))];
+    if (paths.length === 0) {
+      return { ok: false, installed: [], errors: ['请选择要安装的插件'] };
+    }
+    try {
+      const response = await this.api.installRepositoryPlugins(preview.token, paths);
+      const candidates = new Map(preview.plugins.map((item) => [item.entryPath, item]));
+      const installed: string[] = [];
+      const errors: string[] = [];
+      const entries: PluginEntry[] = [];
+      for (const item of response.plugins) {
+        const candidate = candidates.get(item.entryPath);
+        try {
+          const loaded = await this.loader.load(item.entry, { force: true });
+          const manifest = loaded.manifest;
+          const expectedId = candidate?.id ?? item.id;
+          if (manifest.id !== expectedId) {
+            errors.push(
+              `${item.entryPath}：清单 ID 为 ${manifest.id}，与仓库索引 ${expectedId} 不一致`,
+            );
+            continue;
+          }
+          const existing = this.requireState().plugins.find(
+            (plugin) => plugin.id === manifest.id,
+          );
+          const now = new Date().toISOString();
+          const info = mergePluginInfo(
+            pluginInfoFromManifest(manifest),
+            candidate?.info,
+            item.info,
+          );
+          const origin: PluginOrigin = {
+            kind: 'git',
+            source: repositorySource(preview),
+            repo: preview.repository.url,
+            ...(preview.repository.ref ? { ref: preview.repository.ref } : {}),
+            path: item.entryPath,
+            commit: preview.repository.commit,
+            installedAt: existing?.origin?.installedAt ?? now,
+            ...(existing ? { updatedAt: now } : {}),
+          };
+          entries.push({
+            id: manifest.id,
+            enabled: existing?.enabled ?? true,
+            source: origin.source,
+            entry: item.entry,
+            manifest,
+            ...(info ? { info } : {}),
+            origin,
+          });
+          installed.push(manifest.id);
+        } catch (error) {
+          errors.push(`${item.entryPath}：${errorMessage(error)}`);
+        }
+      }
+      if (entries.length > 0) {
+        const installedIds = new Set(entries.map((entry) => entry.id));
+        const current = this.requireState().plugins;
+        const nextPlugins = [
+          ...current.filter((plugin) => !installedIds.has(plugin.id)),
+          ...entries,
+        ];
+        const state = await this.request(() => this.api.putPlugins(nextPlugins));
+        this.applyServerState(state);
+        if (this.started) await this.syncRuntimes();
+        this.notify();
+      }
+      return { ok: errors.length === 0, installed, errors };
+    } catch (error) {
+      return { ok: false, installed: [], errors: [errorMessage(error)] };
+    }
+  }
+
+  async updatePlugin(pluginId: string): Promise<PluginUpdateResult> {
+    let entry: PluginEntry;
+    try {
+      entry = this.requireEntry(pluginId);
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+    const fromVersion = this.versionOf(entry);
+    const origin = originOfEntry(entry);
+    if (!origin) {
+      return { ok: false, id: pluginId, fromVersion, error: '该插件没有可用的安装来源，无法更新' };
+    }
+    if (origin.kind === 'builtin') {
+      return {
+        ok: false,
+        id: pluginId,
+        fromVersion,
+        error: '内置插件随核心版本更新，不支持单独更新',
+      };
+    }
+    try {
+      let nextEntry: PluginEntry;
+      if (origin.kind === 'url') {
+        const mirror = await this.request(() => this.api.mirrorPlugin(origin.source));
+        if (!mirror.ok || !mirror.entry) {
+          return {
+            ok: false,
+            id: pluginId,
+            fromVersion,
+            error: mirror.error ?? '重新拉取插件失败',
+          };
+        }
+        const loaded = await this.loader.load(mirror.entry, { force: true });
+        const manifest = loaded.manifest;
+        if (manifest.id !== entry.id) {
+          return {
+            ok: false,
+            id: pluginId,
+            fromVersion,
+            error: `更新包插件 ID 为 ${manifest.id}，与已安装插件 ${entry.id} 不一致`,
+          };
+        }
+        const info = mergePluginInfo(pluginInfoFromManifest(manifest), entry.info);
+        nextEntry = {
+          id: entry.id,
+          enabled: entry.enabled,
+          source: origin.source,
+          entry: mirror.entry,
+          manifest,
+          ...(info ? { info } : {}),
+          origin: { ...origin, updatedAt: new Date().toISOString() },
+        };
+      } else {
+        const source = repositorySourceFor(origin);
+        const preview = await this.api.previewRepository(source);
+        const target = preview.plugins.find(
+          (item) => (origin.path ? item.entryPath === origin.path : false) || item.id === entry.id,
+        );
+        if (!target) {
+          return {
+            ok: false,
+            id: pluginId,
+            fromVersion,
+            error: '原安装仓库中已不存在该插件',
+          };
+        }
+        const response = await this.api.installRepositoryPlugins(preview.token, [
+          target.entryPath,
+        ]);
+        const item = response.plugins.find((plugin) => plugin.entryPath === target.entryPath);
+        if (!item) {
+          return { ok: false, id: pluginId, fromVersion, error: '仓库未返回插件入口' };
+        }
+        const loaded = await this.loader.load(item.entry, { force: true });
+        const manifest = loaded.manifest;
+        if (manifest.id !== entry.id) {
+          return {
+            ok: false,
+            id: pluginId,
+            fromVersion,
+            error: `更新包插件 ID 为 ${manifest.id}，与已安装插件 ${entry.id} 不一致`,
+          };
+        }
+        const now = new Date().toISOString();
+        const info = mergePluginInfo(
+          pluginInfoFromManifest(manifest),
+          target.info,
+          item.info,
+        );
+        nextEntry = {
+          id: entry.id,
+          enabled: entry.enabled,
+          source,
+          entry: item.entry,
+          manifest,
+          ...(info ? { info } : {}),
+          origin: {
+            ...origin,
+            source,
+            repo: preview.repository.url,
+            ...(preview.repository.ref ? { ref: preview.repository.ref } : {}),
+            path: target.entryPath,
+            commit: preview.repository.commit,
+            installedAt: origin.installedAt ?? now,
+            updatedAt: now,
+          },
+        };
+      }
+      const state = this.requireState();
+      const nextPlugins = state.plugins.map((plugin) =>
+        plugin.id === entry.id ? nextEntry : plugin,
+      );
+      const applied = await this.request(() => this.api.putPlugins(nextPlugins));
+      this.applyServerState(applied);
+      if (this.started) await this.syncRuntimes();
+      this.notify();
+      return {
+        ok: true,
+        id: entry.id,
+        ...(fromVersion ? { fromVersion } : {}),
+        ...(nextEntry.manifest?.version ? { toVersion: nextEntry.manifest.version } : {}),
+      };
+    } catch (error) {
+      return { ok: false, id: pluginId, fromVersion, error: errorMessage(error) };
+    }
+  }
+
+  private versionOf(entry: PluginEntry): string | undefined {
+    return (
+      this.runtimes.get(entry.id)?.manifest?.version ??
+      entry.manifest?.version ??
+      entry.info?.version
+    );
   }
 
   async uninstall(pluginId: string): Promise<void> {

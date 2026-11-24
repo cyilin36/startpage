@@ -61,6 +61,8 @@ workArea: {
 }
 ```
 
+清单中的 `name`、`version`、`description`、`author`、`website` 是最低优先级的展示信息来源。从仓库安装时，仓库索引项与入口同目录的 `plugin.json` 可补充展示信息，合并规则见 [`plugin-repository.md`](./plugin-repository.md#3-展示信息)。
+
 ## 3. 生命周期
 
 | 钩子 | 时机 | 约定 |
@@ -138,7 +140,7 @@ interface NavDataAccess {
 - 写入前核心以 `validateNavData` 校验；非法数据返回 `{ ok: false, reason: 'invalid-data' }`。
 - 写入成功后服务端自动保留导航历史快照，并通知所有订阅者。
 
-导航数据结构、多环境回退与图标规则见 [`architecture.md`](./architecture.md#导航数据)。
+导航数据结构、多环境回退与图标规则见 [`architecture.md`](./architecture.md#6-导航数据)。
 
 ### 6.3 权限挂载 `style.settings`
 
@@ -247,3 +249,9 @@ interface SettingsDataAccess {
 - 构建：`pnpm build:plugins`，产物写入 `web/public/plugins/<id>.js`。
 - 只允许从 `@shared` 导入类型与工具函数（构建时打包）。
 - 插件不得读写 `localStorage` 以外的浏览器持久层；需要持久化的配置一律走 `ctx.setConfig`，导航数据走 `ctx.data.nav`。
+
+## 11. 仓库分发
+
+插件可通过 git 仓库分发。仓库根目录须提供 `startpage-plugins.json`，声明插件 `id` 与入口相对路径；入口必须为单文件自包含 ES 模块，其清单 `id` 必须与索引项一致。可选在入口同目录提供 `plugin.json` 补充展示信息。
+
+仓库布局、索引契约、安装与更新规则见 [`plugin-repository.md`](./plugin-repository.md)。

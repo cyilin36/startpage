@@ -4,12 +4,13 @@
  * 列表按插件 ID 做键控增量更新：状态订阅触发刷新时复用已有行元素，
  * 避免整页重建导致焦点与输入状态丢失。
  */
-import { BUILTIN_PLUGINS, isBaseLayerPlugin } from '@shared';
-import type { HostState, PluginRuntimeView } from '@shared';
+import { BUILTIN_PLUGINS, isBaseLayerPlugin, isRepositorySource, truncate } from '@shared';
+import type { HostState, PluginRuntimeView, RepositoryPreview } from '@shared';
 import type { Panel, Tone, UiContext } from '../context';
 import {
   el,
   formatSource,
+  formatTime,
   isBaseIdentifier,
   messageOf,
   pluginStateBadge,
@@ -27,11 +28,13 @@ interface RowRefs {
   name: HTMLElement;
   id: HTMLElement;
   chips: HTMLElement;
+  info: HTMLElement;
   meta: HTMLElement;
   error: HTMLElement;
   toggle: HTMLInputElement;
   moveUp: HTMLButtonElement;
   moveDown: HTMLButtonElement;
+  update: HTMLButtonElement;
   reload: HTMLButtonElement;
   uninstall: HTMLButtonElement;
 }
@@ -91,7 +94,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-section-desc',
-      '输入远程 URL 或同源相对路径。远程插件由服务端镜像到本地后装载，只允许 http/https。',
+      '输入插件脚本地址或 git 仓库地址。仓库根目录需提供 startpage-plugins.json，拉取后可勾选安装；单文件插件地址以 .js 或 .mjs 结尾。',
     ),
   );
   const installForm = el('form', 'sp-inline');
@@ -100,13 +103,18 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   installInput.type = 'text';
   installInput.inputMode = 'url';
   installInput.autocomplete = 'off';
-  installInput.placeholder = 'https://example.com/plugin.js 或 /plugins/example.js';
+  installInput.placeholder = 'https://github.com/user/startpage-plugins 或 https://example.com/plugin.js';
   installInput.dataset.role = 'install-url';
   installInput.setAttribute('aria-label', '插件地址');
   const installSubmit = el('button', 'sp-btn sp-btn-primary', '安装');
   installSubmit.type = 'submit';
   installForm.append(installInput, installSubmit);
-  installSection.append(installForm);
+
+  // 仓库预览：拉取成功后展示插件清单，由用户勾选安装。
+  const repoPreview = el('div', 'sp-repo-preview');
+  repoPreview.dataset.role = 'repo-preview';
+  repoPreview.hidden = true;
+  installSection.append(installForm, repoPreview);
 
   // ── 内置插件库 ───────────────────────────────────────────────────────
   const builtinSection = el('section', 'sp-section');
@@ -125,6 +133,8 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   let dragId: string | null = null;
   let dropTargetId: string | null = null;
   let builtinSignature = '';
+  let activePreview: RepositoryPreview | null = null;
+  const repoSelection = new Set<string>();
 
   function currentOrder(): string[] {
     return [...current.plugins].sort((a, b) => a.order - b.order).map((plugin) => plugin.id);
@@ -171,6 +181,30 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       await host.setEnabled(pluginId, enabled);
     } catch (error) {
       setStatus(`切换启用状态失败：${messageOf(error)}`, 'error');
+    } finally {
+      ctx.refresh();
+    }
+  }
+
+  async function runUpdate(plugin: PluginRuntimeView): Promise<void> {
+    const name = plugin.name || plugin.id;
+    setStatus(`正在更新「${name}」…`, 'info');
+    try {
+      const result = await host.updatePlugin(plugin.id);
+      if (!result.ok) {
+        setStatus(`更新失败：${result.error ?? '未知错误'}`, 'error');
+        return;
+      }
+      const changed = result.fromVersion && result.toVersion && result.fromVersion !== result.toVersion;
+      const versionNote = changed
+        ? `：v${result.fromVersion} → v${result.toVersion}`
+        : result.toVersion
+          ? `（v${result.toVersion}）`
+          : '';
+      setStatus(`已更新「${name}」${versionNote}。`, 'success');
+      ctx.toast(`已更新 ${name}`, 'success');
+    } catch (error) {
+      setStatus(`更新失败：${messageOf(error)}`, 'error');
     } finally {
       ctx.refresh();
     }
@@ -236,12 +270,191 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     }
   }
 
+  function clearRepositoryPreview(): void {
+    activePreview = null;
+    repoSelection.clear();
+    repoPreview.replaceChildren();
+    repoPreview.hidden = true;
+  }
+
+  function previewBody(candidate: RepositoryPreview['plugins'][number]): HTMLElement {
+    const body = el('div', 'sp-repo-item-main');
+    const titleLine = el('div', 'sp-repo-item-title');
+    titleLine.append(
+      el('span', 'sp-repo-item-name', candidate.info.name ?? candidate.id),
+      el('code', 'sp-plugin-id', candidate.id),
+      el('span', 'sp-chip sp-plugin-meta-version', `v${candidate.info.version ?? '0.0.0'}`),
+    );
+    body.append(titleLine);
+    if (candidate.info.description) {
+      body.append(el('p', 'sp-repo-item-desc', candidate.info.description));
+    }
+    const meta = el('div', 'sp-repo-item-meta');
+    if (candidate.info.author) {
+      meta.append(el('span', 'sp-plugin-info-item', `作者：${candidate.info.author}`));
+    }
+    if (candidate.info.license) {
+      meta.append(el('span', 'sp-plugin-info-item', `许可：${candidate.info.license}`));
+    }
+    if (candidate.info.homepage && /^https?:\/\//i.test(candidate.info.homepage)) {
+      const link = el('a', 'sp-plugin-link', '主页');
+      link.href = candidate.info.homepage;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      meta.append(link);
+    }
+    if (candidate.installed) {
+      const badge = el(
+        'span',
+        'sp-badge sp-badge-info',
+        candidate.updateAvailable ? '可更新' : '已安装',
+      );
+      if (candidate.installedVersion) badge.title = `已安装 v${candidate.installedVersion}`;
+      meta.append(badge);
+    }
+    meta.append(el('code', 'sp-plugin-version', candidate.entryPath));
+    body.append(meta);
+    return body;
+  }
+
+  function renderRepositoryPreview(preview: RepositoryPreview): void {
+    activePreview = preview;
+    repoSelection.clear();
+    repoPreview.replaceChildren();
+    repoPreview.hidden = false;
+
+    const head = el('div', 'sp-repo-head');
+    const headText = el('div', 'sp-repo-head-text');
+    const titleLine = el('div', 'sp-repo-title-line');
+    titleLine.append(
+      el('span', 'sp-repo-name', preview.repository.name ?? preview.repository.url),
+      el('span', 'sp-chip sp-plugin-meta-version', `commit ${preview.repository.commit.slice(0, 8)}`),
+    );
+    if (preview.repository.ref) {
+      titleLine.append(el('span', 'sp-chip', `引用 ${preview.repository.ref}`));
+    }
+    headText.append(titleLine);
+    if (preview.repository.description) {
+      headText.append(el('p', 'sp-repo-desc', preview.repository.description));
+    }
+    const repoLink = el('a', 'sp-plugin-link sp-repo-link', truncate(preview.repository.url, 64));
+    repoLink.href = preview.repository.url;
+    repoLink.target = '_blank';
+    repoLink.rel = 'noopener noreferrer';
+    head.append(headText, repoLink);
+
+    const list = el('div', 'sp-repo-list');
+    list.setAttribute('aria-label', '仓库插件列表');
+    const installSelected = el('button', 'sp-btn sp-btn-primary', '安装所选');
+    installSelected.type = 'button';
+    installSelected.dataset.action = 'install-selected';
+    installSelected.disabled = true;
+
+    const syncInstallState = (): void => {
+      installSelected.disabled = repoSelection.size === 0;
+      installSelected.textContent =
+        repoSelection.size > 0 ? `安装所选（${repoSelection.size}）` : '安装所选';
+    };
+
+    for (const candidate of preview.plugins) {
+      const item = el('label', 'sp-repo-item');
+      item.dataset.entryPath = candidate.entryPath;
+      if (candidate.installed) item.classList.add('sp-repo-item-installed');
+
+      const check = el('input', 'sp-repo-check');
+      check.type = 'checkbox';
+      check.value = candidate.entryPath;
+      check.dataset.role = 'repo-select';
+      check.disabled = candidate.installed;
+      check.setAttribute('aria-label', `选择插件 ${candidate.info.name ?? candidate.id}`);
+      check.addEventListener('change', () => {
+        if (check.checked) repoSelection.add(candidate.entryPath);
+        else repoSelection.delete(candidate.entryPath);
+        syncInstallState();
+      });
+      item.append(check, previewBody(candidate));
+      list.append(item);
+    }
+
+    const cancel = el('button', 'sp-btn sp-btn-ghost sp-btn-sm', '取消');
+    cancel.type = 'button';
+    cancel.dataset.action = 'cancel-repo';
+    cancel.addEventListener('click', () => {
+      clearRepositoryPreview();
+      installInput.value = '';
+    });
+
+    const actions = el('div', 'sp-repo-actions');
+    actions.append(installSelected, cancel);
+    repoPreview.append(head, list, actions);
+
+    installSelected.addEventListener('click', () => {
+      void runRepositoryInstall(installSelected);
+    });
+
+    if (preview.plugins.length === 0) {
+      repoPreview.append(el('p', 'sp-muted', '该仓库没有可安装的插件。'));
+    }
+  }
+
+  async function loadRepositoryPreview(source: string): Promise<void> {
+    setBusy(installSubmit, true, '拉取中…');
+    setStatus('正在拉取仓库并解析索引…', 'info');
+    try {
+      const preview = await host.previewRepository(source);
+      renderRepositoryPreview(preview);
+      setStatus(`仓库拉取成功，共 ${preview.plugins.length} 个插件，请勾选后安装。`, 'success');
+    } catch (error) {
+      clearRepositoryPreview();
+      const detail = messageOf(error);
+      const hint = detail.includes('startpage-plugins.json')
+        ? '。仓库根目录需提供 startpage-plugins.json；单文件插件请使用以 .js 或 .mjs 结尾的地址。'
+        : '';
+      setStatus(`拉取仓库失败：${detail}${hint}`, 'error');
+    } finally {
+      setBusy(installSubmit, false);
+    }
+  }
+
+  async function runRepositoryInstall(button: HTMLButtonElement): Promise<void> {
+    if (!activePreview) return;
+    const entryPaths = [...repoSelection];
+    if (entryPaths.length === 0) {
+      setStatus('请先勾选要安装的插件。', 'error');
+      return;
+    }
+    setBusy(button, true, '安装中…');
+    setStatus('正在安装所选插件…', 'info');
+    try {
+      const result = await host.installRepository(activePreview, entryPaths);
+      if (result.errors.length > 0) {
+        setStatus(`部分插件安装失败：${result.errors.join('；')}`, 'error');
+      } else {
+        setStatus(`已安装 ${result.installed.length} 个插件。`, 'success');
+        ctx.toast(`已安装 ${result.installed.length} 个插件`, 'success');
+      }
+      if (result.installed.length > 0) {
+        clearRepositoryPreview();
+        installInput.value = '';
+      }
+      ctx.refresh();
+    } catch (error) {
+      setStatus(`安装失败：${messageOf(error)}`, 'error');
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
   installForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const source = installInput.value.trim();
     if (!source) {
-      setStatus('请输入插件地址。', 'error');
+      setStatus('请输入插件或仓库地址。', 'error');
       installInput.focus();
+      return;
+    }
+    if (isRepositorySource(source)) {
+      void loadRepositoryPreview(source);
       return;
     }
     void installSource(source, 'url', installSubmit);
@@ -267,6 +480,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const id = el('code', 'sp-plugin-id');
     titleLine.append(name, id);
 
+    const info = el('div', 'sp-plugin-info');
     const chips = el('div', 'sp-chip-row');
     const meta = el('div', 'sp-plugin-meta');
     const error = el('p', 'sp-plugin-error');
@@ -287,6 +501,10 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const moveDown = el('button', 'sp-btn sp-btn-sm', '下移');
     moveDown.type = 'button';
     moveDown.dataset.action = 'move-down';
+    const update = el('button', 'sp-btn sp-btn-sm', '更新');
+    update.type = 'button';
+    update.dataset.action = 'update';
+    update.title = '按安装来源重新拉取并更新';
     const reload = el('button', 'sp-btn sp-btn-sm', '重载');
     reload.type = 'button';
     reload.dataset.action = 'reload';
@@ -294,8 +512,8 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     uninstall.type = 'button';
     uninstall.dataset.action = 'uninstall';
 
-    actions.append(toggleLabel, moveUp, moveDown, reload, uninstall);
-    main.append(titleLine, meta, chips, error, actions);
+    actions.append(toggleLabel, moveUp, moveDown, update, reload, uninstall);
+    main.append(titleLine, info, meta, chips, error, actions);
     root.append(handle, index, main);
 
     const refs: RowRefs = {
@@ -305,11 +523,13 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       name,
       id,
       chips,
+      info,
       meta,
       error,
       toggle,
       moveUp,
       moveDown,
+      update,
       reload,
       uninstall,
     };
@@ -322,6 +542,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     });
     moveDown.addEventListener('click', () => {
       void runMove(rowState.plugin.id, 1);
+    });
+    update.addEventListener('click', () => {
+      void runUpdate(rowState.plugin);
     });
     reload.addEventListener('click', () => {
       void runReload(rowState.plugin);
@@ -398,6 +621,32 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.name.title = plugin.description ?? plugin.name;
     row.id.textContent = plugin.id;
 
+    row.info.replaceChildren();
+    const info = plugin.info;
+    if (info?.description) {
+      row.info.append(el('p', 'sp-plugin-desc', info.description));
+    }
+    const infoLine = el('div', 'sp-plugin-info-line');
+    if (info?.author) {
+      infoLine.append(el('span', 'sp-plugin-info-item', `作者：${info.author}`));
+    }
+    if (info?.license) {
+      infoLine.append(el('span', 'sp-plugin-info-item', `许可：${info.license}`));
+    }
+    for (const tag of info?.tags ?? []) {
+      infoLine.append(el('span', 'sp-chip sp-chip-tag', tag));
+    }
+    if (info?.homepage && /^https?:\/\//i.test(info.homepage)) {
+      const link = el('a', 'sp-plugin-link', '主页');
+      link.href = info.homepage;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.title = info.homepage;
+      infoLine.append(link);
+    }
+    if (infoLine.childElementCount > 0) row.info.append(infoLine);
+    row.info.hidden = row.info.childElementCount === 0;
+
     row.chips.replaceChildren();
     for (const identifier of plugin.identifiers) {
       const modifier = isBaseIdentifier(identifier) ? ' sp-chip-base' : '';
@@ -420,6 +669,35 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const source = el('span', 'sp-chip sp-plugin-source', formatSource(plugin.source));
     source.title = plugin.source === 'builtin' ? '内置插件库' : plugin.source;
     row.meta.appendChild(source);
+    const origin = plugin.origin;
+    if (origin) {
+      const kind = el(
+        'span',
+        `sp-badge ${origin.kind === 'git' ? 'sp-badge-info' : 'sp-badge-neutral'}`,
+        origin.kind === 'git' ? 'git 仓库' : origin.kind === 'url' ? '远程脚本' : '内置',
+      );
+      kind.dataset.role = 'plugin-origin';
+      kind.title =
+        origin.kind === 'git' && origin.repo
+          ? `${origin.repo}${origin.ref ? `#${origin.ref}` : ''}`
+          : origin.source;
+      row.meta.appendChild(kind);
+      if (origin.kind === 'git' && origin.commit) {
+        const commit = el('span', 'sp-chip sp-plugin-version', `commit ${origin.commit.slice(0, 8)}`);
+        commit.title = `安装提交：${origin.commit}`;
+        row.meta.appendChild(commit);
+      }
+      const stamp = origin.updatedAt ?? origin.installedAt;
+      if (stamp) {
+        row.meta.appendChild(
+          el(
+            'span',
+            'sp-plugin-meta-time',
+            `${origin.updatedAt ? '更新于' : '安装于'} ${formatTime(stamp)}`,
+          ),
+        );
+      }
+    }
     if (plugin.entry) {
       const entry = el('span', 'sp-chip', plugin.entry);
       entry.title = `入口：${plugin.entry}`;
@@ -460,6 +738,12 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.moveDown.title = row.moveUp.title;
     row.moveUp.setAttribute('aria-label', `上移插件 ${plugin.name || plugin.id}`);
     row.moveDown.setAttribute('aria-label', `下移插件 ${plugin.name || plugin.id}`);
+    const updatable = origin
+      ? origin.kind !== 'builtin'
+      : !plugin.baseLayer && /^https?:\/\//i.test(plugin.source);
+    row.update.hidden = !updatable;
+    row.update.disabled = plugin.state === 'loading';
+    row.update.setAttribute('aria-label', `更新插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
     row.reload.setAttribute('aria-label', `重新加载插件 ${plugin.name || plugin.id}`);
     // 基础层插件固定存在，只允许禁用，不提供卸载入口。

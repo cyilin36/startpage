@@ -12,6 +12,9 @@ import type {
   NavData,
   NavPackage,
   PluginConfig,
+  PluginUpdateResult,
+  RepositoryPreview,
+  RepositoryInstallResult,
   SettingsPackage,
   SettingsPanelId,
   SnapshotKind,
@@ -37,6 +40,18 @@ export interface StartpageHost {
    * 为同源相对路径或远程 URL 时由服务端镜像后装载。
    */
   install(source: string, options?: { enabled?: boolean }): Promise<InstallResult>;
+  /**
+   * 拉取 git 仓库并返回可安装插件清单。source 支持 `#引用` 指定分支、标签或提交。
+   * 预览结果包含 token，供 `installRepository` 使用。
+   */
+  previewRepository(source: string): Promise<RepositoryPreview>;
+  /** 安装预览结果中选中的插件（entryPaths 为仓库内入口相对路径）。 */
+  installRepository(
+    preview: RepositoryPreview,
+    entryPaths: string[],
+  ): Promise<RepositoryInstallResult>;
+  /** 按安装来源记录重新拉取并更新单个插件。 */
+  updatePlugin(pluginId: string): Promise<PluginUpdateResult>;
   uninstall(pluginId: string): Promise<void>;
 
   getPluginConfig(pluginId: string): PluginConfig;

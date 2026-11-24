@@ -10,6 +10,7 @@
 - 标识冲突检测：基础标识与自由标识统一比对，仅提示不阻断。
 - 导航数据契约：多环境网址切换、自由格式图标、写权独占与历史快照。
 - 单容器部署：单 Docker 容器运行，也支持单二进制运行。
+- 插件仓库：从 git 仓库安装，按索引勾选插件，按原来源更新。
 
 ## 快速开始
 
@@ -19,11 +20,12 @@ pnpm build
 pnpm start
 ```
 
-默认监听 `http://127.0.0.1:8787`，数据目录为 `./data`。
+默认监听 `http://127.0.0.1:8787`，数据目录为 `./data`。从仓库安装插件需运行环境提供 git；Docker 镜像已内置 git 与 ca-certificates。
 
 ## 文档
 
 - [架构说明](docs/architecture.md)
 - [插件协议](docs/plugin-protocol.md)
+- [插件仓库](docs/plugin-repository.md)
 - [服务端接口](docs/api.md)
 - [部署说明](docs/deployment.md)

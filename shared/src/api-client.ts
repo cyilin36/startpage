@@ -2,7 +2,12 @@
  * 前端核心使用的服务端客户端接口。实现见 `web/src/core/http.ts`。
  * 定义在此处便于以假实现进行单元测试。
  */
-import type { MirrorResponse, NavPutResponse } from './api';
+import type {
+  MirrorResponse,
+  NavPutResponse,
+  RepositoryInstallResponse,
+  RepositoryPreviewResponse,
+} from './api';
 import type {
   AuthState,
   GlobalConfigPackage,
@@ -47,6 +52,13 @@ export interface StartpageApi {
   deletePluginSettings(id: string): Promise<ServerState>;
   putNav(nav: unknown, reason?: string): Promise<NavPutResponse>;
   mirrorPlugin(source: string): Promise<MirrorResponse>;
+  /** 预览 git 仓库中的可安装插件；服务端缓存内容，安装时凭 token 取用。 */
+  previewRepository(source: string): Promise<RepositoryPreviewResponse>;
+  /** 保存仓库中选中的插件为本地资源，返回入口地址。 */
+  installRepositoryPlugins(
+    token: string,
+    plugins: string[],
+  ): Promise<RepositoryInstallResponse>;
   listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]>;
   restoreSnapshot(id: string): Promise<ServerState>;
   exportConfig(): Promise<GlobalConfigPackage>;

@@ -1261,6 +1261,172 @@ export const UI_STYLE_TEXT = `
   align-self: flex-start;
 }
 
+/* ── 插件信息与仓库预览 ─────────────────────────────────────────────── */
+
+.sp-plugin-info {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sp-plugin-desc {
+  margin: 0;
+  color: var(--sp-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.sp-plugin-info-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--sp-text-muted);
+  font-size: 12px;
+}
+
+.sp-plugin-info-item {
+  white-space: nowrap;
+}
+
+.sp-plugin-link,
+.sp-repo-link {
+  color: var(--sp-primary);
+  font-size: 12px;
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.sp-plugin-link:hover,
+.sp-repo-link:hover {
+  text-decoration: underline;
+}
+
+.sp-chip-tag {
+  font-size: 11px;
+}
+
+.sp-plugin-meta-time {
+  font-size: 11px;
+  color: var(--sp-text-muted);
+}
+
+.sp-badge-neutral {
+  background: var(--sp-surface-3);
+  color: var(--sp-text-muted);
+}
+
+.sp-repo-preview {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-2);
+}
+
+.sp-repo-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sp-repo-head-text {
+  min-width: 0;
+}
+
+.sp-repo-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sp-repo-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sp-repo-desc {
+  margin: 4px 0 0;
+  color: var(--sp-text-muted);
+  font-size: 12px;
+}
+
+.sp-repo-link {
+  flex: 0 1 auto;
+  max-width: 46%;
+  text-align: right;
+}
+
+.sp-repo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sp-repo-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface);
+  cursor: pointer;
+}
+
+.sp-repo-item-installed {
+  cursor: default;
+  background: var(--sp-surface-2);
+}
+
+.sp-repo-check {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--sp-primary);
+}
+
+.sp-repo-item-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sp-repo-item-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sp-repo-item-desc {
+  margin: 4px 0 0;
+  color: var(--sp-text-muted);
+  font-size: 12px;
+}
+
+.sp-repo-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 5px;
+  color: var(--sp-text-muted);
+  font-size: 11px;
+}
+
+.sp-repo-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 /* ── 冲突页 ─────────────────────────────────────────────────────────── */
 
 .sp-conflict-list {

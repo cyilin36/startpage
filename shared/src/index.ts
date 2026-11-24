@@ -3,6 +3,7 @@ export * from './constants';
 export * from './nav';
 export * from './icons';
 export * from './manifest';
+export * from './repository';
 export * from './settings-style';
 export * from './settings-schema';
 export * from './settings-package';

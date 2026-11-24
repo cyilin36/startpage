@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { APP_VERSION } from '@shared';
 import type { EmbeddedAssets } from './types';
+import type { GitRunner } from './repository';
 
 export const DEFAULT_PORT = 8787;
 export const DEFAULT_HOST = '0.0.0.0';
@@ -64,6 +65,8 @@ export interface AppOptions {
   loginRateLimit?: LoginRateLimitOptions;
   /** 当前时间（毫秒），便于测试。 */
   now?: () => number;
+  /** 注入 git 拉取实现，便于测试；默认使用系统 git 命令。 */
+  gitRunner?: GitRunner;
 }
 
 function parsePort(raw: string | undefined): number {

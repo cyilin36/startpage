@@ -13,7 +13,10 @@ import type {
   ImportResult,
   PluginConfig,
   PluginEntry,
+  PluginInfo,
   PluginManifest,
+  RepositoryCandidate,
+  RepositoryMeta,
   ServerState,
   SnapshotKind,
   SnapshotMeta,
@@ -30,6 +33,8 @@ export const API_ROUTES = {
   plugin: (id: string) => `/api/plugins/${encodeURIComponent(id)}`,
   pluginConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/config`,
   pluginMirror: '/api/plugins/mirror',
+  pluginRepositoryPreview: '/api/plugins/repository/preview',
+  pluginRepositoryInstall: '/api/plugins/repository/install',
   pluginAsset: (file: string) => `/api/plugins/assets/${encodeURIComponent(file)}`,
   nav: '/api/nav',
   snapshots: '/api/snapshots',
@@ -103,6 +108,37 @@ export interface MirrorResponse {
   hash?: string;
   bytes?: number;
   error?: string;
+}
+
+/** 仓库预览请求：source 为仓库地址，可用 `#引用` 指定分支、标签或提交。 */
+export interface RepositoryPreviewRequest {
+  source: string;
+}
+
+export interface RepositoryPreviewResponse {
+  ok: true;
+  token: string;
+  repository: RepositoryMeta;
+  plugins: RepositoryCandidate[];
+}
+
+/** 仓库安装请求：token 来自预览响应，plugins 为选中的入口相对路径。 */
+export interface RepositoryInstallRequest {
+  token: string;
+  plugins: string[];
+}
+
+export interface RepositoryInstallPlugin {
+  id: string;
+  entryPath: string;
+  entry: string;
+  info?: PluginInfo;
+}
+
+export interface RepositoryInstallResponse {
+  ok: true;
+  /** 已保存为本地插件资源的插件；核心据此装载校验清单。 */
+  plugins: RepositoryInstallPlugin[];
 }
 
 export interface SnapshotsResponse {
