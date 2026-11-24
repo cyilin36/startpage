@@ -180,6 +180,7 @@ settings: {
         { key: 'background.blur', type: 'number', label: '模糊', min: 0, max: 40, step: 1, default: 12 },
         { key: 'background.overlay', type: 'range', label: '遮罩', min: 0, max: 1, step: 0.05, default: 0.35 },
         { key: 'background.imageUrl', type: 'text', label: '图片地址', maxLength: 2048 },
+        { key: 'background.imageFile', type: 'file', label: '上传背景图片', accept: 'image/*' },
         { key: 'background.enabled', type: 'boolean', label: '启用', default: true },
         { key: 'background.color', type: 'color', label: '颜色', default: '#0f172a' },
       ],
@@ -188,11 +189,13 @@ settings: {
 }
 ```
 
-字段类型：`text`、`textarea`、`number`、`range`、`boolean`、`select`、`color`。
+字段类型：`text`、`textarea`、`number`、`range`、`boolean`、`select`、`color`、`file`。
 
 - `key` 支持点路径（如 `background.blur`），核心据此写入嵌套配置。
 - `select` 必须提供 `options`；`range` 必须提供 `min` 与 `max`；`number`/`range` 可选 `min`/`max`/`step`。
 - `default` 类型必须与字段类型一致，缺失时按类型给出空值。
+- `file` 类型渲染文件选择控件，可选 `accept` 提示与 `multiple` 多选。字段值为 `{ name, type, size, dataUrl }`，多选为数组；文件内容以 base64 `data:` URL 保存为普通设置数据，随设置包一并导出与导入，不设体积配额。
+- 核心只校验文件值的结构，不解析、不执行文件内容；如何呈现与使用由插件自行决定，不得把未经处理的文件内容当作 HTML 或脚本注入页面。
 - 未声明设置契约的插件在设置页显示说明，不提供编辑入口。
 - 设置数据仍通过 `data.settings` 权限由插件读写（见下节）。
 - 设置契约是**推荐**的设置接入方式：表单由系统层统一渲染，外观与其他分栏一致，数据由核心持久化。

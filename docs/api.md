@@ -5,6 +5,7 @@
 ## 通用约定
 
 - 全部接口以 `/api` 为前缀，请求与响应均为 JSON（图标代理返回图片字节除外）。
+- JSON 请求体默认不设体积上限：设置数据可包含上传文件（base64 `data:` URL），体积由部署方的反向代理与磁盘能力约束。
 - 除 `health`、`auth/*`、`icons/*` 外均要求鉴权，未通过返回 `401`。
 - 失败响应统一为 `{ "ok": false, "error": string, "details"?: string[] }`。
 - 认证方式：HttpOnly Cookie `sp_session`，或请求头 `Authorization: Bearer <token>`。
@@ -30,7 +31,7 @@
 | PUT | `/api/plugins` | `{ plugins }` 整体替换有序插件列表 → `ServerState` |
 | PATCH | `/api/plugins/:id` | `{ enabled?, entry?, manifest? }` → `ServerState` |
 | DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
-| PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件设置数据（`pluginSettings[id].data`） |
+| PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件设置数据（`pluginSettings[id].data`，可含 `file` 字段的 data URL，不设体积配额） |
 | GET | `/api/plugins/:id/storage` | 读取插件私有数据：`{ ok, data, updatedAt? }`；未保存过时 `data` 为 `{}` |
 | PUT | `/api/plugins/:id/storage` | `{ data }` 整体写入插件私有数据（不设体积配额）→ `{ ok, updatedAt }` |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
@@ -170,6 +171,7 @@
 
 - 密码仅保存在服务端 `auth.json`，永不下发浏览器，也不出现在任何导出包中。
 - 设置项结构为 `{ enabled, data }`；`enabled` 由用户控制，决定该插件设置是否生效。
+- `file` 类型字段的文件内容以 base64 `data:` URL 存在 `data` 中，随设置包导出与导入，不设体积配额。
 - 导入设置时，指向未安装插件的设置项会保留为孤立项，等待在设置页手动删除。
 
 ## 快照与配置包

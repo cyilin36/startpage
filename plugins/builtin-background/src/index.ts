@@ -17,6 +17,7 @@ import {
 } from '../../_shared/dom';
 import type { Overlay } from '../../_shared/dom';
 import {
+  asRecord,
   backgroundCss,
   createDefaultBackgroundConfig,
   normalizeBackgroundConfig,
@@ -80,6 +81,13 @@ const manifest: PluginManifest = {
             description: '仅支持 http(s) 地址。',
             placeholder: 'https://example.com/bg.jpg',
             default: '',
+          },
+          {
+            key: 'imageFile',
+            type: 'file',
+            label: '上传背景图片',
+            description: '从本机选择图片，随设置数据保存并一并导出、导入。',
+            accept: 'image/*',
           },
           {
             key: 'background.blur',
@@ -313,7 +321,7 @@ class BackgroundPlugin {
     this.injectStyles();
     ensurePositioned(this.container);
     this.buildDom();
-    this.config = normalizeBackgroundConfig(this.ctx.config.background);
+    this.config = this.readConfig(this.ctx);
     this.applyConfig();
     this.bindEvents();
     this.ctx.onCleanup(() => this.destroy());
@@ -322,9 +330,18 @@ class BackgroundPlugin {
   update(ctx: PluginContext): void {
     if (this.destroyed) return;
     this.ctx = ctx;
-    this.config = normalizeBackgroundConfig(ctx.config.background);
+    this.config = this.readConfig(ctx);
     this.applyConfig();
     this.syncSettingsValues();
+  }
+
+  /**
+   * 从插件配置读取背景。上传图片存放在顶层 `imageFile`，
+   * 与 `background` 分开保存，避免其它设置写回时重复传输文件内容。
+   */
+  private readConfig(ctx: PluginContext): BackgroundConfig {
+    const background = asRecord(ctx.config.background);
+    return normalizeBackgroundConfig({ ...background, image: ctx.config.imageFile });
   }
 
   destroy(): void {
@@ -417,9 +434,32 @@ class BackgroundPlugin {
       this.rangeSetting('遮罩浓度', 'overlay', 0, 100, 1, (value) => `${Math.round(value)}%`),
     );
 
+    this.buildImageStatus(body);
+
     const reset = makeButton('恢复默认背景', 'btn');
     reset.addEventListener('click', () => void this.resetConfig());
     body.append(reset);
+  }
+
+  /** 上传图片状态与移除入口；上传本身在系统设置页的「插件设置」中完成。 */
+  private buildImageStatus(body: HTMLElement): void {
+    const status = el('p', 'field-hint');
+    status.dataset.imageStatus = '1';
+    const remove = makeButton('移除上传图片', 'btn');
+    remove.addEventListener('click', () => void this.removeUploadedImage());
+    body.append(status, remove);
+  }
+
+  private async removeUploadedImage(): Promise<void> {
+    this.config = normalizeBackgroundConfig({ ...this.config, image: null });
+    this.applyConfig();
+    try {
+      await this.ctx.setConfig({ imageFile: null });
+      this.ctx.toast('已移除上传图片', 'info');
+    } catch (error) {
+      this.ctx.log('builtin-background: 移除上传图片失败', error);
+      this.ctx.toast('移除上传图片失败', 'error');
+    }
   }
 
   private wrapField(labelText: string, control: HTMLElement, hint = ''): HTMLLabelElement {
@@ -527,6 +567,12 @@ class BackgroundPlugin {
     applyInlineStyle(this.refs.layer, styles.layer);
     applyInlineStyle(this.refs.overlay, styles.overlay);
     this.syncSettingsValues();
+    const status = this.refs.panelBody.querySelector<HTMLElement>('[data-image-status]');
+    if (status) {
+      status.textContent = this.config.image
+        ? `已上传：${this.config.image.name}`
+        : '未上传图片';
+    }
   }
 
   private applyChange(key: SettingKey, rawValue: string | number, immediate: boolean): void {
@@ -590,7 +636,9 @@ class BackgroundPlugin {
     this.pendingConfig = null;
     if (!next) return;
     try {
-      await this.ctx.setConfig({ background: { ...next } });
+      // 上传图片单独存放在 imageFile，写回背景设置时排除，避免重复传输文件内容。
+      const { image: _image, ...background } = next;
+      await this.ctx.setConfig({ background });
     } catch (error) {
       this.ctx.log('builtin-background: 背景设置保存失败', error);
       this.ctx.toast('背景设置保存失败', 'error');
@@ -606,7 +654,8 @@ class BackgroundPlugin {
     this.config = createDefaultBackgroundConfig();
     this.applyConfig();
     try {
-      await this.ctx.setConfig({ background: { ...this.config } });
+      const { image: _image, ...background } = this.config;
+      await this.ctx.setConfig({ background, imageFile: null });
       this.ctx.toast('已恢复默认背景', 'info');
     } catch (error) {
       this.ctx.log('builtin-background: 恢复默认背景失败', error);

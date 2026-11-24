@@ -49,11 +49,21 @@ export interface BackgroundConfig {
   color: string;
   /** 图片地址，仅接受 http(s)。 */
   imageUrl: string;
+  /** 上传的图片文件，随设置数据保存；优先生效。 */
+  image: BackgroundImageFile | null;
   /** 图片模糊半径（px）。 */
   blur: number;
   /** 遮罩不透明度（0–1）。 */
   overlay: number;
 }
+
+/** 上传的背景图片：内容为 base64 data URL。 */
+export interface BackgroundImageFile {
+  name: string;
+  dataUrl: string;
+}
+
+const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,/i;
 
 const CSS_HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const CSS_FUNCTION_COLOR = /^(?:rgb|rgba|hsl|hsla)\([^()]{1,96}\)$/i;
@@ -78,9 +88,19 @@ export function createDefaultBackgroundConfig(): BackgroundConfig {
     gradientAngle: 135,
     color: '#0f172a',
     imageUrl: '',
+    image: null,
     blur: 12,
     overlay: 0.35,
   };
+}
+
+/** 校验上传图片：仅接受 `data:image/*;base64,`，不解析内容。 */
+export function normalizeImageFile(raw: unknown): BackgroundImageFile | null {
+  const source = asRecord(raw);
+  const dataUrl = asString(source.dataUrl);
+  if (!IMAGE_DATA_URL.test(dataUrl)) return null;
+  const name = trimTo(asString(source.name), 256) || '背景图片';
+  return { name, dataUrl };
 }
 
 /** 宽容归一化：任何字段缺失或非法都回退到默认值。 */
@@ -99,6 +119,7 @@ export function normalizeBackgroundConfig(raw: unknown): BackgroundConfig {
     gradientAngle: Math.round(clamp(asNumber(source.gradientAngle, defaults.gradientAngle), 0, 360)),
     color: isCssColor(color) ? color.trim() : defaults.color,
     imageUrl: isSafeHref(imageUrl) ? imageUrl : '',
+    image: normalizeImageFile(source.image),
     blur: Math.round(clamp(asNumber(source.blur, defaults.blur), 0, 40)),
     overlay: Math.round(clamp(asNumber(source.overlay, defaults.overlay), 0, 1) * 100) / 100,
   };
@@ -136,19 +157,22 @@ export function backgroundCss(background: BackgroundConfig): BackgroundLayerStyl
       ? { backgroundColor: `rgba(0, 0, 0, ${background.overlay})` }
       : { display: 'none' };
 
-  if (background.type === 'image' && background.imageUrl) {
-    const layer: Record<string, string> = {
-      backgroundImage: `url("${background.imageUrl}")`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center center',
-      backgroundRepeat: 'no-repeat',
-    };
-    if (background.blur > 0) {
-      // 模糊会在边缘产生透明过渡，轻微放大以遮盖。
-      layer.filter = `blur(${background.blur}px)`;
-      layer.transform = 'scale(1.08)';
+  if (background.type === 'image') {
+    const imageUrl = background.image?.dataUrl ?? background.imageUrl;
+    if (imageUrl) {
+      const layer: Record<string, string> = {
+        backgroundImage: `url("${imageUrl}")`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center center',
+        backgroundRepeat: 'no-repeat',
+      };
+      if (background.blur > 0) {
+        // 模糊会在边缘产生透明过渡，轻微放大以遮盖。
+        layer.filter = `blur(${background.blur}px)`;
+        layer.transform = 'scale(1.08)';
+      }
+      return { mode: 'image', layer, overlay };
     }
-    return { mode: 'image', layer, overlay };
   }
 
   if (background.type === 'solid') {

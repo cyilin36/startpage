@@ -4,7 +4,7 @@
  * 设置数据按点路径（如 `background.type`）映射到插件配置的嵌套结构；
  * 核心据此渲染表单并把字段值写回 `pluginSettings[id].data`。
  */
-import type { PluginConfig, SettingsField } from './types';
+import type { PluginConfig, SettingsField, SettingsFileValue } from './types';
 
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -55,7 +55,10 @@ export function setSettingValue(target: PluginConfig, key: string, value: unknow
 }
 
 /** 字段默认值：优先使用声明值，否则按类型给出空值。 */
-export function defaultFieldValue(field: SettingsField): string | number | boolean {
+export function defaultFieldValue(
+  field: SettingsField,
+): string | number | boolean | SettingsFileValue | SettingsFileValue[] | null {
+  if (field.type === 'file') return field.multiple ? [] : null;
   if (field.default !== undefined) return field.default;
   switch (field.type) {
     case 'boolean':
@@ -70,11 +73,53 @@ export function defaultFieldValue(field: SettingsField): string | number | boole
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* 文件字段值                                                          */
+/* ------------------------------------------------------------------ */
+
+/** 文件字段值的结构校验：只接受 `data:` 开头的 base64 内容。 */
+export function isSettingsFileValue(value: unknown): value is SettingsFileValue {
+  if (!isRecord(value)) return false;
+  const { name, type, size, dataUrl } = value;
+  return (
+    typeof name === 'string' &&
+    name.length > 0 &&
+    name.length <= 1024 &&
+    typeof type === 'string' &&
+    type.length <= 256 &&
+    typeof size === 'number' &&
+    Number.isFinite(size) &&
+    size >= 0 &&
+    typeof dataUrl === 'string' &&
+    dataUrl.startsWith('data:') &&
+    dataUrl.includes(';base64,')
+  );
+}
+
+/** 读取文件字段的当前值：结构非法的项被丢弃。 */
+export function readFileFieldValue(
+  data: PluginConfig | undefined,
+  field: SettingsField,
+): SettingsFileValue | SettingsFileValue[] | null {
+  const raw = getSettingValue(data, field.key);
+  if (field.multiple) {
+    return Array.isArray(raw) ? raw.filter(isSettingsFileValue) : [];
+  }
+  return isSettingsFileValue(raw) ? raw : null;
+}
+
 /** 读取字段当前值：类型不符时回退默认值。 */
 export function readFieldValue(
   data: PluginConfig | undefined,
   field: SettingsField,
-): string | number | boolean {
+):
+  | string
+  | number
+  | boolean
+  | SettingsFileValue
+  | SettingsFileValue[]
+  | null {
+  if (field.type === 'file') return readFileFieldValue(data, field);
   const raw = getSettingValue(data, field.key);
   switch (field.type) {
     case 'boolean':
@@ -95,11 +140,26 @@ export function isHexColor(value: string): boolean {
 }
 
 export type FieldCoerceResult =
-  | { ok: true; value: string | number | boolean }
+  | { ok: true; value: string | number | boolean | SettingsFileValue | SettingsFileValue[] | null }
   | { ok: false; error: string };
 
 /** 把表单原始值按字段类型归一化并校验。 */
 export function coerceFieldValue(field: SettingsField, raw: unknown): FieldCoerceResult {
+  if (field.type === 'file') {
+    if (field.multiple) {
+      if (raw === null || raw === undefined) return { ok: true, value: [] };
+      if (!Array.isArray(raw)) return { ok: false, error: `${field.label} 必须是文件列表` };
+      const files = raw.filter(isSettingsFileValue);
+      if (files.length !== raw.length) {
+        return { ok: false, error: `${field.label} 包含无效文件` };
+      }
+      return { ok: true, value: files };
+    }
+    if (raw === null || raw === undefined) return { ok: true, value: null };
+    return isSettingsFileValue(raw)
+      ? { ok: true, value: raw }
+      : { ok: false, error: `${field.label} 必须是文件` };
+  }
   switch (field.type) {
     case 'boolean':
       return typeof raw === 'boolean'

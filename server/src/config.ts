@@ -11,8 +11,11 @@ export const DEFAULT_HOST = '0.0.0.0';
 export const DEFAULT_DATA_DIR = './data';
 export const DEFAULT_STATIC_DIR = './dist/web';
 
-/** JSON 请求体上限（字节）。 */
-export const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
+/**
+ * JSON 请求体上限（字节）。默认不设上限：设置数据可包含上传文件（data URL），
+ * 体积由部署方的反向代理与磁盘能力决定；需要限制时可在代理层配置。
+ */
+export const MAX_JSON_BODY_BYTES = Number.POSITIVE_INFINITY;
 /** 图标代理上游超时。 */
 export const ICON_PROXY_TIMEOUT_MS = 8_000;
 /** 远程插件镜像上游超时。 */

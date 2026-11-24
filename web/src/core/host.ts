@@ -12,7 +12,6 @@
 import {
   ApiError,
   APP_VERSION,
-  LIMITS,
   SAFE_MODE_STORAGE_KEY,
   cloneNavData,
   createDefaultNav,
@@ -21,7 +20,6 @@ import {
   mergePluginInfo,
   pluginInfoFromManifest,
   validateNavData,
-  byteSize,
 } from '@shared';
 import type {
   AuthState,
@@ -869,9 +867,6 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   async setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void> {
     const merged: PluginConfig = { ...this.getPluginConfig(pluginId), ...(patch ?? {}) };
-    if (byteSize(merged) > LIMITS.pluginConfigBytes) {
-      throw new Error(`插件配置超出大小上限（${LIMITS.pluginConfigBytes} 字节）`);
-    }
     const state = await this.request(() => this.api.putPluginConfig(pluginId, merged));
     this.applyServerState(state);
     this.broadcastSettingsChange();
@@ -1152,9 +1147,6 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   async setPluginSettingsData(pluginId: string, data: PluginConfig): Promise<void> {
-    if (byteSize(data) > LIMITS.pluginConfigBytes) {
-      throw new Error(`插件设置数据超出大小上限（${LIMITS.pluginConfigBytes} 字节）`);
-    }
     const state = await this.request(() => this.api.putPluginConfig(pluginId, data));
     this.applyServerState(state);
     this.broadcastSettingsChange();

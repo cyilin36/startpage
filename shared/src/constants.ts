@@ -13,8 +13,6 @@ export const SESSION_COOKIE = 'sp_session';
 
 /** 默认存储上限。 */
 export const LIMITS = {
-  /** 插件私有配置序列化后上限（字节）。 */
-  pluginConfigBytes: 256 * 1024,
   /** 导航数据序列化后上限（字节）。 */
   navDataBytes: 1024 * 1024,
   /** 图标字符串长度上限。 */

@@ -11,6 +11,7 @@ import {
   defaultFieldValue,
   isHexColor,
   readFieldValue,
+  readFileFieldValue,
   setSettingValue,
 } from '@shared';
 import type {
@@ -18,6 +19,7 @@ import type {
   PluginConfig,
   PluginSettingsEntryView,
   SettingsField,
+  SettingsFileValue,
 } from '@shared';
 import type { Panel, UiContext } from '../context';
 import { el, messageOf, setBusy } from '../dom';
@@ -27,6 +29,35 @@ interface FieldControl {
   field: SettingsField;
   read(): unknown;
   setDefault(): void;
+}
+
+function formatFileSize(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/** 读取为设置文件值：内容以 base64 data URL 保存，不设体积限制。 */
+function readFileAsSettingValue(file: File): Promise<SettingsFileValue> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== 'string' || !result.startsWith('data:')) {
+        reject(new Error('无法读取文件内容'));
+        return;
+      }
+      resolve({
+        name: file.name || '未命名文件',
+        type: file.type || '',
+        size: file.size,
+        dataUrl: result,
+      });
+    };
+    reader.onerror = () => reject(new Error('读取文件失败'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function badge(text: string, tone: 'warn' | 'muted' | 'info'): HTMLElement {
@@ -173,6 +204,102 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
       setDefault = () => {
         input.value = String(defaultFieldValue(field));
         swatch.style.setProperty('background', input.value || 'transparent');
+      };
+      break;
+    }
+    case 'file': {
+      const multiple = Boolean(field.multiple);
+      const initial = readFileFieldValue(data, field);
+      let selected: SettingsFileValue[] = multiple
+        ? Array.isArray(initial)
+          ? initial
+          : []
+        : initial && !Array.isArray(initial)
+          ? [initial]
+          : [];
+
+      const box = el('div', 'sp-file-box');
+      const list = el('div', 'sp-file-list');
+      const actions = el('div', 'sp-file-actions');
+      const input = el('input', 'sp-file-input');
+      input.type = 'file';
+      input.id = controlId;
+      input.tabIndex = -1;
+      input.multiple = multiple;
+      if (field.accept) input.accept = field.accept;
+
+      const pick = el('button', 'sp-btn sp-btn-sm', '选择文件');
+      pick.type = 'button';
+      pick.dataset.action = 'pick-file';
+      const clear = el('button', 'sp-btn sp-btn-sm sp-btn-danger', '清空');
+      clear.type = 'button';
+      clear.dataset.action = 'clear-files';
+      const status = el('span', 'sp-muted');
+      status.setAttribute('role', 'status');
+
+      const updateView = (): void => {
+        list.replaceChildren();
+        for (const [index, file] of selected.entries()) {
+          const item = el('div', 'sp-file-item');
+          item.appendChild(el('span', 'sp-file-name', file.name));
+          item.appendChild(
+            el('span', 'sp-file-meta', `${file.type || '未知类型'} · ${formatFileSize(file.size)}`),
+          );
+          const remove = el('button', 'sp-btn sp-btn-sm', '移除');
+          remove.type = 'button';
+          remove.dataset.action = 'remove-file';
+          remove.addEventListener('click', () => {
+            selected = selected.filter((_, current) => current !== index);
+            updateView();
+          });
+          item.appendChild(remove);
+          list.appendChild(item);
+        }
+        clear.hidden = selected.length === 0;
+        pick.textContent = multiple
+          ? '添加文件'
+          : selected.length > 0
+            ? '更换文件'
+            : '选择文件';
+      };
+
+      pick.addEventListener('click', () => input.click());
+      clear.addEventListener('click', () => {
+        selected = [];
+        input.value = '';
+        status.textContent = '';
+        updateView();
+      });
+      input.addEventListener('change', () => {
+        void (async () => {
+          const files = Array.from(input.files ?? []);
+          if (files.length === 0) return;
+          status.textContent = '读取中…';
+          try {
+            const values: SettingsFileValue[] = [];
+            for (const file of files) values.push(await readFileAsSettingValue(file));
+            const last = values[values.length - 1];
+            selected = multiple ? [...selected, ...values] : last ? [last] : [];
+            status.textContent = '';
+          } catch (error) {
+            status.textContent = `读取失败：${messageOf(error)}`;
+          }
+          input.value = '';
+          updateView();
+        })();
+      });
+
+      updateView();
+      actions.append(pick, clear, status);
+      box.append(list, actions, input);
+      control.appendChild(box);
+      read = () =>
+        multiple ? selected.map((file) => ({ ...file })) : selected[0] ? { ...selected[0] } : null;
+      setDefault = () => {
+        selected = [];
+        input.value = '';
+        status.textContent = '';
+        updateView();
       };
       break;
     }

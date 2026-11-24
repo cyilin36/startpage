@@ -65,6 +65,8 @@ import type { EmbeddedAssets } from './types';
 import { byteLength } from './util';
 
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** 鉴权接口请求体上限：只承载密码，保持固定小体积，避免未鉴权请求占用内存。 */
+const LOGIN_BODY_BYTES = 64 * 1024;
 const PLUGIN_ASSET_ROUTE = /^\/api\/plugins\/assets\/([^/]+)$/;
 const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
 const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
@@ -225,13 +227,6 @@ interface RepositoryInstallPluginItem {
 
 function parsePluginConfig(raw: unknown): PluginConfig {
   if (!isPlainObject(raw)) throw new HttpError(400, 'config 必须是对象');
-  const size = byteLength(raw);
-  if (size > LIMITS.pluginConfigBytes) {
-    throw new HttpError(
-      413,
-      `插件配置超过 ${Math.floor(LIMITS.pluginConfigBytes / 1024)}KB 上限`,
-    );
-  }
   return raw as PluginConfig;
 }
 
@@ -362,10 +357,6 @@ async function applyImport(
   const normalizedPlugins = ensureBaseLayerPlugins(normalizePlugins(nextPlugins));
   const importedConfigs: Record<string, PluginConfig> = {};
   for (const [id, config] of Object.entries(pkg.pluginConfigs)) {
-    if (byteLength(config) > LIMITS.pluginConfigBytes) {
-      warnings.push(`插件 ${id} 的私有配置超过体积上限，已忽略`);
-      continue;
-    }
     importedConfigs[id] = config;
   }
   const settings = normalizeSettingsData(
@@ -399,12 +390,6 @@ async function applySettingsImport(
   const pkg = validation.value;
   const state = await deps.store.updateState((draft) => {
     const settings = normalizeSettingsData(pkg.data.settings, undefined, draft.plugins);
-    for (const [id, entry] of Object.entries(settings.pluginSettings)) {
-      if (byteLength(entry.data) > LIMITS.pluginConfigBytes) {
-        warnings.push(`插件 ${id} 的设置数据超过体积上限，已忽略`);
-        delete settings.pluginSettings[id];
-      }
-    }
     draft.settings = settings;
     draft.plugins = applyPluginOrder(draft.plugins, settings.pluginOrder);
   });
@@ -480,7 +465,7 @@ async function routeRequest(
 
   if (pathname === '/api/auth/login') {
     if (method !== 'POST') methodNotAllowed(['POST']);
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, LOGIN_BODY_BYTES);
     if (!isPlainObject(body) || typeof body.password !== 'string') {
       throw new HttpError(400, 'password 必须是字符串');
     }
@@ -545,7 +530,7 @@ async function routeRequest(
 
   if (pathname === '/api/auth/password') {
     if (method !== 'POST') methodNotAllowed(['POST']);
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, LOGIN_BODY_BYTES);
     if (!isPlainObject(body) || typeof body.password !== 'string') {
       throw new HttpError(400, 'password 必须是字符串');
     }

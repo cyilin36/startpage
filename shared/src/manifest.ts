@@ -30,6 +30,7 @@ const SETTINGS_FIELD_TYPES: readonly SettingsFieldType[] = [
   'select',
   'color',
   'range',
+  'file',
 ];
 
 const ANCHORS: readonly WorkAreaAnchor[] = [
@@ -150,11 +151,17 @@ function validateSettingsField(
       });
     }
   }
-  if (raw.default !== undefined) {
+  if (raw.default !== undefined && type !== 'file') {
     const expected = type === 'boolean' ? 'boolean' : type === 'number' || type === 'range' ? 'number' : 'string';
     if (typeof raw.default !== expected) {
       errors.push(`${path}.default 类型必须是 ${expected}`);
     }
+  }
+  if (raw.multiple !== undefined && typeof raw.multiple !== 'boolean') {
+    errors.push(`${path}.multiple 必须是布尔值`);
+  }
+  if (raw.accept !== undefined && (typeof raw.accept !== 'string' || raw.accept.length > 256)) {
+    errors.push(`${path}.accept 必须是不超过 256 字符的字符串`);
   }
   if (errors.length > 0) return null;
   const field: SettingsField = { key, type: type as SettingsFieldType, label };
@@ -167,6 +174,8 @@ function validateSettingsField(
   if (isFiniteNumber(raw.maxLength)) field.maxLength = raw.maxLength;
   if (isFiniteNumber(raw.rows)) field.rows = raw.rows;
   if (options) field.options = options;
+  if (raw.multiple === true) field.multiple = true;
+  if (typeof raw.accept === 'string' && raw.accept.trim()) field.accept = raw.accept.trim();
   return field;
 }
 

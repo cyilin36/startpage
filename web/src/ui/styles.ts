@@ -1011,7 +1011,57 @@ export const UI_STYLE_TEXT = `
 }
 
 .sp-field-control {
+  grid-column: 2;
   min-width: 0;
+}
+
+.sp-file-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sp-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sp-file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--sp-border);
+  border-radius: 8px;
+  background: var(--sp-surface);
+}
+
+.sp-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.sp-file-meta {
+  flex: 0 0 auto;
+  color: var(--sp-text-muted);
+  font-family: var(--sp-font-mono);
+  font-size: 11px;
+}
+
+.sp-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-file-input {
+  display: none;
 }
 
 .sp-color-row {
@@ -1080,6 +1130,10 @@ export const UI_STYLE_TEXT = `
   }
 
   .sp-field-desc {
+    grid-column: 1;
+  }
+
+  .sp-field-control {
     grid-column: 1;
   }
 }

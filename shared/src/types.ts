@@ -82,12 +82,28 @@ export type SettingsFieldType =
   | 'boolean'
   | 'select'
   | 'color'
-  | 'range';
+  | 'range'
+  | 'file';
 
 /** 下拉选项。 */
 export interface SettingsSelectOption {
   value: string;
   label: string;
+}
+
+/**
+ * 设置字段的文件值：内容以 base64 data URL 保存，作为普通设置数据持久化，
+ * 随设置包导出与导入。核心只做结构校验，不解释、也不执行文件内容。
+ */
+export interface SettingsFileValue {
+  /** 原始文件名，仅用于展示。 */
+  name: string;
+  /** MIME 类型，取自浏览器识别的类型。 */
+  type: string;
+  /** 原始字节数。 */
+  size: number;
+  /** `data:` URL，内容为 base64 编码。 */
+  dataUrl: string;
 }
 
 /**
@@ -109,6 +125,10 @@ export interface SettingsField {
   rows?: number;
   /** `select` 类型的选项。 */
   options?: SettingsSelectOption[];
+  /** `file` 类型：是否允许选择多个文件；默认单选。 */
+  multiple?: boolean;
+  /** `file` 类型：文件选择器的 `accept` 提示，如 `image/*`。 */
+  accept?: string;
 }
 
 /** 设置分组：设置页内按分组呈现的分栏。 */
