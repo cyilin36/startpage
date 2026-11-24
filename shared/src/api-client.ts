@@ -5,6 +5,8 @@
 import type {
   MirrorResponse,
   NavPutResponse,
+  PluginStorageGetResponse,
+  PluginStoragePutResponse,
   RepositoryInstallResponse,
   RepositoryPreviewResponse,
 } from './api';
@@ -50,6 +52,10 @@ export interface StartpageApi {
   putPluginConfig(id: string, config: PluginConfig): Promise<ServerState>;
   patchPluginSettings(id: string, patch: { enabled: boolean }): Promise<ServerState>;
   deletePluginSettings(id: string): Promise<ServerState>;
+  /** 读取插件私有数据（`data.storage`）；未保存过时返回空映射。 */
+  getPluginStorage(id: string): Promise<PluginStorageGetResponse>;
+  /** 整体写入插件私有数据（`data.storage`），独立于 settings。 */
+  putPluginStorage(id: string, data: PluginConfig): Promise<PluginStoragePutResponse>;
   putNav(nav: unknown, reason?: string): Promise<NavPutResponse>;
   mirrorPlugin(source: string): Promise<MirrorResponse>;
   /** 预览 git 仓库中的可安装插件；服务端缓存内容，安装时凭 token 取用。 */

@@ -32,6 +32,7 @@ export const API_ROUTES = {
   plugins: '/api/plugins',
   plugin: (id: string) => `/api/plugins/${encodeURIComponent(id)}`,
   pluginConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/config`,
+  pluginStorage: (id: string) => `/api/plugins/${encodeURIComponent(id)}/storage`,
   pluginMirror: '/api/plugins/mirror',
   pluginRepositoryPreview: '/api/plugins/repository/preview',
   pluginRepositoryInstall: '/api/plugins/repository/install',
@@ -84,6 +85,22 @@ export interface PluginPatchRequest {
 
 export interface PluginConfigPutRequest {
   config: PluginConfig;
+}
+
+/** 插件私有数据读取响应；未保存过时 `data` 为空映射。 */
+export interface PluginStorageGetResponse {
+  ok: true;
+  data: PluginConfig;
+  updatedAt?: string;
+}
+
+export interface PluginStoragePutRequest {
+  data: PluginConfig;
+}
+
+export interface PluginStoragePutResponse {
+  ok: true;
+  updatedAt: string;
 }
 
 export interface NavPutRequest {

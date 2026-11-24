@@ -19,6 +19,8 @@ import type {
   PluginConfig,
   PluginEntry,
   PluginManifest,
+  PluginStorageGetResponse,
+  PluginStoragePutResponse,
   RepositoryInstallResponse,
   RepositoryPreviewResponse,
   ServerState,
@@ -247,6 +249,22 @@ export class HttpStartpageApi implements StartpageApi {
     return unwrapServerState(
       await this.jsonRequest<unknown>(API_ROUTES.settingsPlugin(id), 'DELETE'),
     );
+  }
+
+  async getPluginStorage(id: string): Promise<PluginStorageGetResponse> {
+    const payload = await this.request<unknown>(API_ROUTES.pluginStorage(id));
+    if (isRecord(payload) && payload.ok === true && isRecord(payload.data)) {
+      return payload as unknown as PluginStorageGetResponse;
+    }
+    throw new ApiError('服务端返回的插件私有数据格式异常', 200);
+  }
+
+  async putPluginStorage(id: string, data: PluginConfig): Promise<PluginStoragePutResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.pluginStorage(id), 'PUT', { data });
+    if (isRecord(payload) && payload.ok === true && typeof payload.updatedAt === 'string') {
+      return payload as unknown as PluginStoragePutResponse;
+    }
+    throw new ApiError('服务端返回的插件私有数据写入结果异常', 200);
   }
 
   async putNav(nav: unknown, reason?: string): Promise<NavPutResponse> {

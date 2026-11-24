@@ -9,6 +9,8 @@ import type {
   NavWriteResult,
   PluginConfig,
   PluginManifest,
+  PluginStorageReadResult,
+  PluginStorageWriteResult,
   Rect,
   SettingsPanelId,
   ThemeName,
@@ -90,6 +92,14 @@ export interface StyleAccess {
   getWriteLockHolder(): string | null;
 }
 
+/** `data.storage` 受控访问：插件自身的服务端私有持久数据（跨浏览器），独立于核心设置数据。 */
+export interface PluginStorageAccess {
+  /** 读取服务端保存的私有数据；未保存过时返回空映射。需挂载 `data.storage` 权限。 */
+  read(): Promise<PluginStorageReadResult>;
+  /** 整体写入私有数据；并发写入以最后一次为准。需挂载 `data.storage` 权限。 */
+  write(data: PluginConfig): Promise<PluginStorageWriteResult>;
+}
+
 /** 核心提供给插件的受控上下文。每次生命周期调用都会传入。 */
 export interface PluginContext {
   readonly pluginId: string;
@@ -103,6 +113,7 @@ export interface PluginContext {
   readonly data: {
     readonly nav: NavDataAccess;
     readonly settings: SettingsDataAccess;
+    readonly storage: PluginStorageAccess;
   };
   readonly bus: EventBus;
   /** 设置页样式令牌访问（需 `style.settings` 权限）。 */

@@ -31,6 +31,14 @@ export type SettingsStylePermission = typeof SETTINGS_STYLE_PERMISSION;
 export const DATA_SETTINGS_PERMISSION = 'data.settings';
 export type SettingsPermission = typeof DATA_SETTINGS_PERMISSION;
 
+/**
+ * 插件存储权限挂载点。它不是区域标识，而是数据权限：
+ * 挂载该权限的插件可以读写自身在服务端的私有持久数据。
+ * 该数据独立于 `data.settings`，不进入核心设置数据、导出包与快照。
+ */
+export const PLUGIN_STORAGE_PERMISSION = 'data.storage';
+export type PluginStoragePermission = typeof PLUGIN_STORAGE_PERMISSION;
+
 export type ThemeName = 'light' | 'dark';
 
 /** 系统层设置面板标识。 */
@@ -276,6 +284,26 @@ export const NAV_SCHEMA_VERSION = 1;
 
 /** 插件私有配置：按插件 ID 隔离的键值映射。 */
 export type PluginConfig = Record<string, unknown>;
+
+/**
+ * 插件私有持久数据文档（服务端 `data/plugin-storage/<插件 ID>.json`）。
+ * 内容由插件自行定义，核心不解释；独立于 `data.settings`。
+ */
+export interface PluginStorageDocument {
+  version: number;
+  updatedAt: string;
+  data: PluginConfig;
+}
+
+/** 读取插件私有数据的结果。 */
+export type PluginStorageReadResult =
+  | { ok: true; data: PluginConfig; updatedAt?: string }
+  | { ok: false; reason: 'no-permission' | 'network'; message?: string };
+
+/** 写入插件私有数据的结果；整体写入，并发时以最后一次为准。 */
+export type PluginStorageWriteResult =
+  | { ok: true; updatedAt: string }
+  | { ok: false; reason: 'no-permission' | 'network'; message?: string };
 
 /**
  * 单个插件的设置项：`enabled` 表示该插件设置是否生效，`data` 为插件自定义内容。

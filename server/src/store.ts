@@ -2,11 +2,12 @@
  * 持久层：数据目录布局、原子写入、快照轮转、镜像插件与图标缓存。
  *
  * 布局（与 docs/api.md 一致）：
- *   data/state.json   当前 ServerState
- *   data/auth.json    密码散列与会话签名密钥
- *   data/snapshots/   <kind>-<时间戳>-<随机>.json
- *   data/plugins/     镜像的远程插件 <hash>.js
- *   data/icons/       图标缓存 <hash>.<ext>
+ *   data/state.json       当前 ServerState
+ *   data/auth.json        密码散列与会话签名密钥
+ *   data/snapshots/       <kind>-<时间戳>-<随机>.json
+ *   data/plugins/         镜像的远程插件 <hash>.js
+ *   data/icons/           图标缓存 <hash>.<ext>
+ *   data/plugin-storage/  插件私有持久数据 <插件 ID>.json（独立于 state.json 与设置数据）
  */
 import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +17,13 @@ import {
   isPlainObject,
   normalizeServerState,
 } from '@shared';
-import type { ServerState, SnapshotKind, SnapshotMeta } from '@shared';
+import type {
+  PluginConfig,
+  PluginStorageDocument,
+  ServerState,
+  SnapshotKind,
+  SnapshotMeta,
+} from '@shared';
 import type { AuthFile, SnapshotFile } from './types';
 import {
   ICON_CACHE_EXTENSIONS,
@@ -31,6 +38,7 @@ const SNAPSHOT_FILE_PATTERN = /^(nav|config|import)-\d{8}T\d{9}Z-[a-f0-9]{8}\.js
 const SNAPSHOT_ID_PATTERN = /^(nav|config|import)-\d{8}T\d{9}Z-[a-f0-9]{8}$/;
 const ICON_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PLUGIN_ASSET_FILE_PATTERN = /^([a-f0-9]{16,64})(?:\.js)?$/;
+const PLUGIN_STORAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export function isSnapshotKind(value: unknown): value is SnapshotKind {
   return typeof value === 'string' && (SNAPSHOT_KINDS as readonly string[]).includes(value);
@@ -102,6 +110,10 @@ export class DataStore {
     return path.join(this.dataDir, 'icons');
   }
 
+  get pluginStorageDir(): string {
+    return path.join(this.dataDir, 'plugin-storage');
+  }
+
   /** 创建目录并载入状态与鉴权文件；幂等。 */
   async init(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true });
@@ -109,6 +121,7 @@ export class DataStore {
       mkdir(this.snapshotsDir, { recursive: true }),
       mkdir(this.pluginsDir, { recursive: true }),
       mkdir(this.iconsDir, { recursive: true }),
+      mkdir(this.pluginStorageDir, { recursive: true }),
     ]);
     this.state = await this.loadState();
     this.authFile = await this.loadAuthFile();
@@ -333,6 +346,58 @@ export class DataStore {
   async writeIconCache(hash: string, ext: string, bytes: Uint8Array): Promise<void> {
     if (!ICON_HASH_PATTERN.test(hash) || !/^[a-z0-9]{1,8}$/.test(ext)) return;
     await writeFileAtomic(path.join(this.iconsDir, `${hash}.${ext}`), bytes);
+  }
+
+  /** 插件私有数据文件路径；插件 ID 非法时返回 null。 */
+  private pluginStoragePath(id: string): string | null {
+    if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) return null;
+    return path.join(this.pluginStorageDir, `${id}.json`);
+  }
+
+  /** 读取插件私有数据；文件不存在或损坏时返回 null。 */
+  async readPluginStorage(id: string): Promise<PluginStorageDocument | null> {
+    const file = this.pluginStoragePath(id);
+    if (!file) return null;
+    let raw: string;
+    try {
+      raw = await readFile(file, 'utf8');
+    } catch {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!isPlainObject(parsed) || !isPlainObject(parsed.data)) return null;
+      return {
+        version: typeof parsed.version === 'number' ? parsed.version : 1,
+        updatedAt:
+          typeof parsed.updatedAt === 'string'
+            ? parsed.updatedAt
+            : new Date(this.now()).toISOString(),
+        data: parsed.data as PluginConfig,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 写入插件私有数据（原子）；插件 ID 非法时抛出。 */
+  async writePluginStorage(id: string, data: PluginConfig): Promise<PluginStorageDocument> {
+    const file = this.pluginStoragePath(id);
+    if (!file) throw new Error(`非法插件 ID：${id}`);
+    const document: PluginStorageDocument = {
+      version: 1,
+      updatedAt: new Date(this.now()).toISOString(),
+      data: cloneJson(data),
+    };
+    await writeFileAtomic(file, JSON.stringify(document, null, 2));
+    return cloneJson(document);
+  }
+
+  /** 删除插件私有数据；不存在时静默成功。 */
+  async deletePluginStorage(id: string): Promise<void> {
+    const file = this.pluginStoragePath(id);
+    if (!file) return;
+    await rm(file, { force: true });
   }
 
   private enqueueState<T>(task: () => Promise<T>): Promise<T> {

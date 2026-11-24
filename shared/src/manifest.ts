@@ -2,6 +2,7 @@ import {
   BASE_IDENTIFIERS,
   DATA_NAV_PERMISSION,
   DATA_SETTINGS_PERMISSION,
+  PLUGIN_STORAGE_PERMISSION,
   SETTINGS_STYLE_PERMISSION,
 } from './types';
 import type {
@@ -268,6 +269,12 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
       if (value === DATA_SETTINGS_PERMISSION) {
         errors.push(
           `identifiers 不能包含 ${DATA_SETTINGS_PERMISSION}：它是权限，请写入 permissions`,
+        );
+        return;
+      }
+      if (value === PLUGIN_STORAGE_PERMISSION) {
+        errors.push(
+          `identifiers 不能包含 ${PLUGIN_STORAGE_PERMISSION}：它是权限，请写入 permissions`,
         );
         return;
       }

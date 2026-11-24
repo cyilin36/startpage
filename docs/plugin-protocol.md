@@ -43,8 +43,8 @@ export default plugin;
 | `name` | 是 | 展示名称 |
 | `version` | 是 | 语义化版本 |
 | `identifiers` | 是 | 声明占用的**区域标识**数组（区域基础标识与自由标识）；`data.nav` 不可写入此处 |
-| `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`data.settings`、`style.settings`（均为权限，不参与区域冲突检测） |
-| `settings` | 否 | 设置契约：声明后系统层设置页按契约渲染图形化表单 |
+| `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`data.settings`、`data.storage`、`style.settings`（均为权限，不参与区域冲突检测） |
+| `settings` | 否 | 设置契约：声明后系统层设置页按契约渲染图形化表单（推荐的设置接入方式） |
 | `workArea` | 否 | 默认工作区域建议，见下 |
 | `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
 | `description` / `author` / `icon` / `website` | 否 | 展示信息 |
@@ -104,7 +104,7 @@ interface PluginContext {
   order: number;                       // 列表序号，越小越靠前
   config: Readonly<PluginConfig>;      // 插件私有配置的只读快照
   setConfig(patch): Promise<void>;     // 合并写入并持久化，随后触发 update
-  data: { nav: NavDataAccess };
+  data: { nav: NavDataAccess; settings: SettingsDataAccess; storage: PluginStorageAccess };
   bus: EventBus;
   reportWorkArea(rect | null): void;
   theme: { get(); onChange(cb) };
@@ -195,6 +195,18 @@ settings: {
 - `default` 类型必须与字段类型一致，缺失时按类型给出空值。
 - 未声明设置契约的插件在设置页显示说明，不提供编辑入口。
 - 设置数据仍通过 `data.settings` 权限由插件读写（见下节）。
+- 设置契约是**推荐**的设置接入方式：表单由系统层统一渲染，外观与其他分栏一致，数据由核心持久化。
+
+### 6.4.1 插件自有设置页
+
+插件可以完全自定义设置页，作为插件自身内容实现。核心不声明、不托管，也不限制其形态、布局与出现位置：全屏浮层、工作区域内的页面、弹层等均可，出现在任意插件可见区域亦可。
+
+- **推荐优先使用设置契约**（见上节）。仅在契约无法表达时再自行实现设置页，以便与其他插件保持一致的设置体验。
+- 自有设置页运行在插件自己的 Shadow Root 内，遵循第 4 节的样式隔离与第 5 节的指针穿透规则。它属于插件内容，不进入系统层，也不参与系统层设置面板的分栏。
+- 自有设置页不得修改、覆盖或拦截系统层设置入口与设置面板。系统层固定位于全部插件之上，设置页始终最前；插件内容无法越过该边界。
+- 自有设置页的数据归插件自身：核心不自动保存。插件可按需选择：仅在当前浏览器保存时用 `localStorage`；需要跨浏览器保存时声明 `data.storage` 权限，通过 `ctx.data.storage` 读写服务端私有数据（见 6.6 节）。两条路径都不写入 `data.settings`、不随设置包导出、不进入快照。
+- 若插件同时声明设置契约或 `data.settings` 权限，契约数据与自有页面数据分开管理：前者按第 6.4、6.5 节持久化，后者不进入核心设置数据。
+- 自有设置页的入口由插件自身界面提供；系统层设置页不会自动为其生成入口。
 
 ### 6.5 权限挂载 `data.settings`
 
@@ -214,11 +226,28 @@ interface SettingsDataAccess {
 - 插件只能写 `pluginSettings[自身 id].data`；无法修改排序、密码或其他插件设置。
 - 关联插件不存在的设置项作为孤立项保留，供设置页提示并手动删除。
 
-### 6.6 事件总线
+### 6.6 权限挂载 `data.storage`
+
+`data.storage` 是插件私有数据权限：声明后可通过 `ctx.data.storage` 读写该插件在服务端的私有持久数据，用于跨浏览器保存。它与 `data.settings` 相互独立：不写入设置数据、不随设置包导出、不进入快照，也不参与设置页渲染。
+
+```ts
+interface PluginStorageAccess {
+  read(): Promise<PluginStorageReadResult>;                     // 未保存过时返回空映射
+  write(data: PluginConfig): Promise<PluginStorageWriteResult>; // 整体写入
+}
+```
+
+- 数据按插件 ID 隔离，保存于服务端数据目录的 `plugin-storage/<插件 ID>.json`，经 `GET` / `PUT /api/plugins/<插件 ID>/storage` 读写；核心不解释字段含义。
+- 整体读写：每次 `write` 覆盖整份文档，多端并发写入以最后一次为准；需要合并语义的插件应先读取、合并后再写入。
+- 不设单插件体积配额：写入体积由服务端内存与磁盘能力决定，插件应自行控制数据规模；数据随数据目录整体备份，过大时备份与迁移成本由部署方承担。图片等二进制内容可存为 data URL，超大内容建议使用外链。
+- 数据不进入 `data.settings`、设置包、导航包与快照；随服务端数据目录整体备份。
+- 卸载插件或恢复默认配置时删除该插件的私有数据。
+
+### 6.7 事件总线
 
 `ctx.bus.on(event, listener)` 与 `ctx.bus.emit(event, payload)` 是跨插件唯一的数据流转通道；插件卸载时核心自动清理其订阅。事件名建议以插件名或语义前缀命名（如 `weather:refresh`）。
 
-### 6.7 动态工作区域
+### 6.8 动态工作区域
 
 布局随内容变化的插件应调用 `ctx.reportWorkArea(rect)` 上报当前实际区域。核心做视口范围校验与节流（约 200ms），该信息只用于展示与调试，不参与静态冲突检测。
 
@@ -232,7 +261,7 @@ interface SettingsDataAccess {
 
 ## 8. 标识与冲突
 
-- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav`、`data.settings`、`style.settings` 属于权限，不是区域标识。
+- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav`、`data.settings`、`data.storage`、`style.settings` 属于权限，不是区域标识。
 - **自由标识**由插件自行声明，核心不解释含义，仅做字符串相等比对。
 - 两个及以上**启用中**的插件声明同一标识即构成冲突。核心只在系统层展示提示，不阻止加载、不调整顺序。
 - `data.nav` 与 `style.settings` 的冲突提示会同时标明当前写权归属。
@@ -248,7 +277,7 @@ interface SettingsDataAccess {
 - 源码目录：`plugins/<id>/src/index.ts`；内置插件为 `plugins/builtin-background`、`plugins/builtin-search`、`plugins/builtin-nav`。
 - 构建：`pnpm build:plugins`，产物写入 `web/public/plugins/<id>.js`。
 - 只允许从 `@shared` 导入类型与工具函数（构建时打包）。
-- 插件不得读写 `localStorage` 以外的浏览器持久层；需要持久化的配置一律走 `ctx.setConfig`，导航数据走 `ctx.data.nav`。
+- 插件不得读写 `localStorage` 以外的浏览器持久层；需要核心持久化的配置走 `ctx.setConfig` 或 `data.settings`，导航数据走 `ctx.data.nav`。自有设置页等其他数据按需存放：仅当前浏览器使用 `localStorage`（键名以插件 ID 为前缀）；需要跨浏览器时声明 `data.storage`，通过 `ctx.data.storage` 存于服务端，不写入核心设置数据。
 
 ## 11. 仓库分发
 

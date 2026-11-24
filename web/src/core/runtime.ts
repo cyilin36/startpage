@@ -15,6 +15,8 @@ import type {
   PluginManifest,
   PluginModule,
   PluginRunState,
+  PluginStorageReadResult,
+  PluginStorageWriteResult,
   PluginUnmountReason,
   Rect,
   SettingsPanelId,
@@ -24,6 +26,7 @@ import type {
   SettingsWriteResult,
   ThemeName,
 } from '@shared';
+import { PLUGIN_STORAGE_PERMISSION } from '@shared';
 import type { PluginEventBus } from './bus';
 import type { PluginLayerView } from './layers';
 import type { LoadedPlugin, PluginLoader } from './loader';
@@ -56,6 +59,8 @@ export interface RuntimeEnvironment {
   writeOwnSettings(pluginId: string, patch: PluginConfig): Promise<SettingsWriteResult>;
   isSettingsEffective(pluginId: string): boolean;
   onSettingsChange(listener: () => void): () => void;
+  readPluginStorage(pluginId: string): Promise<PluginStorageReadResult>;
+  writePluginStorage(pluginId: string, data: PluginConfig): Promise<PluginStorageWriteResult>;
   bus: PluginEventBus;
   getTheme(): ThemeName;
   onThemeChange(listener: (theme: ThemeName) => void): () => void;
@@ -339,6 +344,7 @@ export class PluginRuntime {
       this.manifest ?? ({ id: pluginId, name: pluginId, version: '0.0.0', identifiers: [] } as PluginManifest);
     const config: Readonly<PluginConfig> = Object.freeze({ ...this.env.getConfig(pluginId) });
     const bus: EventBus = this.env.bus.scope((off) => this.busUnsubscribes.push(off));
+    const canUseStorage = (manifest.permissions ?? []).includes(PLUGIN_STORAGE_PERMISSION);
 
     return {
       pluginId,
@@ -368,6 +374,16 @@ export class PluginRuntime {
             this.registerCleanup(off);
             return off;
           },
+        },
+        storage: {
+          read: () =>
+            canUseStorage
+              ? this.env.readPluginStorage(pluginId)
+              : Promise.resolve({ ok: false, reason: 'no-permission' as const }),
+          write: (data: PluginConfig) =>
+            canUseStorage
+              ? this.env.writePluginStorage(pluginId, data)
+              : Promise.resolve({ ok: false, reason: 'no-permission' as const }),
         },
       },
       bus,

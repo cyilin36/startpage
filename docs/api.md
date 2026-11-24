@@ -31,6 +31,8 @@
 | PATCH | `/api/plugins/:id` | `{ enabled?, entry?, manifest? }` → `ServerState` |
 | DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
 | PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件设置数据（`pluginSettings[id].data`） |
+| GET | `/api/plugins/:id/storage` | 读取插件私有数据：`{ ok, data, updatedAt? }`；未保存过时 `data` 为 `{}` |
+| PUT | `/api/plugins/:id/storage` | `{ data }` 整体写入插件私有数据（不设体积配额）→ `{ ok, updatedAt }` |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
 | POST | `/api/plugins/repository/preview` | `{ source }` 拉取 git 仓库、解析索引并缓存入口内容，返回 `{ ok, token, repository, plugins }` |
 | POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
@@ -217,4 +219,5 @@ data/
   snapshots/          # <kind>-<时间戳>-<随机>.json
   plugins/            # 插件资源：远程镜像与仓库入口 <hash>.js
   icons/              # 图标缓存 <hash>.<ext>
+  plugin-storage/     # 插件私有数据 <插件 ID>.json（独立于 state.json 与设置数据）
 ```

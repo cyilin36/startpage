@@ -206,7 +206,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-panel-desc',
-      '按插件分栏，依据插件声明的设置契约渲染表单。关闭分栏开关后该插件设置不生效；关联插件不存在时显示为孤立项。',
+      '按插件分栏，依据插件声明的设置契约渲染表单。关闭分栏开关后该插件设置不生效；关联插件不存在时显示为孤立项。插件也可在自身界面提供独立设置页，核心不干预其形态与位置，推荐优先接入此处。',
     ),
   );
   head.append(headText);
@@ -337,7 +337,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
         el(
           'p',
           'sp-settings-notice sp-muted',
-          '该插件未声明设置契约（manifest.settings），因此没有可在此渲染的图形化设置项。',
+          '该插件未声明设置契约（manifest.settings），因此没有可在此渲染的图形化设置项。插件如提供独立设置页，请通过插件自身入口使用。',
         ),
       );
       return;

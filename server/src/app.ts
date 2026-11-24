@@ -67,6 +67,7 @@ import { byteLength } from './util';
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PLUGIN_ASSET_ROUTE = /^\/api\/plugins\/assets\/([^/]+)$/;
 const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
+const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
 const PLUGIN_ITEM_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const SETTINGS_PLUGIN_ROUTE = /^\/api\/settings\/plugins\/([^/]+)$/;
 const SNAPSHOT_RESTORE_ROUTE = /^\/api\/snapshots\/([^/]+)\/restore$/;
@@ -694,6 +695,31 @@ async function routeRequest(
     return;
   }
 
+  const pluginStorageMatch = PLUGIN_STORAGE_ROUTE.exec(pathname);
+  if (pluginStorageMatch) {
+    const id = requirePluginId(pluginStorageMatch[1] ?? '');
+    if (method === 'GET') {
+      const document = await store.readPluginStorage(id);
+      sendJson(res, 200, {
+        ok: true,
+        data: document?.data ?? {},
+        ...(document ? { updatedAt: document.updatedAt } : {}),
+      });
+      return;
+    }
+    if (method === 'PUT') {
+      // 插件私有数据不设体积配额：内容由插件自行控制，服务端只做对象校验与落盘。
+      const body = await readJsonBody(req, Number.POSITIVE_INFINITY);
+      if (!isPlainObject(body) || !isPlainObject(body.data)) {
+        throw new HttpError(400, 'data 必须是对象');
+      }
+      const document = await store.writePluginStorage(id, body.data as PluginConfig);
+      sendJson(res, 200, { ok: true, updatedAt: document.updatedAt });
+      return;
+    }
+    methodNotAllowed(['GET', 'PUT']);
+  }
+
   const pluginItemMatch = PLUGIN_ITEM_ROUTE.exec(pathname);
   if (pluginItemMatch) {
     const id = requirePluginId(pluginItemMatch[1] ?? '');
@@ -704,6 +730,7 @@ async function routeRequest(
         draft.settings.pluginOrder = draft.settings.pluginOrder.filter((pluginId) => pluginId !== id);
         delete draft.settings.pluginSettings[id];
       });
+      await store.deletePluginStorage(id);
       sendJson(res, 200, state);
       return;
     }
@@ -936,8 +963,16 @@ async function routeRequest(
 
   if (pathname === '/api/config/reset') {
     if (method !== 'POST') methodNotAllowed(['POST']);
-    await store.writeSnapshot('config', store.getState(), '恢复默认配置前自动快照');
+    const before = store.getState();
+    await store.writeSnapshot('config', before, '恢复默认配置前自动快照');
     const state = await store.updateState(() => createDefaultState(options.version));
+    const retained = new Set(state.plugins.map((plugin) => plugin.id));
+    await Promise.allSettled(
+      before.plugins
+        .map((plugin) => plugin.id)
+        .filter((id) => !retained.has(id))
+        .map((id) => store.deletePluginStorage(id)),
+    );
     sendJson(res, 200, { ok: true, state });
     return;
   }

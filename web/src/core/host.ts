@@ -58,6 +58,8 @@ import type {
   SettingsWriteResult,
   PluginSettingsStateView,
   PluginSettingsEntryView,
+  PluginStorageReadResult,
+  PluginStorageWriteResult,
 } from '@shared';
 import { DATA_SETTINGS_PERMISSION } from '@shared';
 import { PluginEventBus } from './bus';
@@ -916,6 +918,35 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     try {
       await this.setPluginConfig(pluginId, patch);
       return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: 'network', message: errorMessage(error) };
+    }
+  }
+
+  // -------------------------------------------------- 插件私有数据（data.storage）
+
+  /** 读取插件私有数据；仅返回该插件自身文档。 */
+  async readPluginStorage(pluginId: string): Promise<PluginStorageReadResult> {
+    try {
+      const response = await this.request(() => this.api.getPluginStorage(pluginId));
+      return {
+        ok: true,
+        data: { ...response.data },
+        ...(response.updatedAt ? { updatedAt: response.updatedAt } : {}),
+      };
+    } catch (error) {
+      return { ok: false, reason: 'network', message: errorMessage(error) };
+    }
+  }
+
+  /** 整体写入插件私有数据；不设体积配额，失败时返回网络/权限原因。 */
+  async writePluginStorage(
+    pluginId: string,
+    data: PluginConfig,
+  ): Promise<PluginStorageWriteResult> {
+    try {
+      const response = await this.request(() => this.api.putPluginStorage(pluginId, data));
+      return { ok: true, updatedAt: response.updatedAt };
     } catch (error) {
       return { ok: false, reason: 'network', message: errorMessage(error) };
     }
