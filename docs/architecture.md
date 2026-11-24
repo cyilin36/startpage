@@ -46,7 +46,7 @@
 ## 5. 插件装载流程
 
 ```
-GET /api/state ──> 有序插件列表 + 私有配置 + 导航数据
+GET /api/state ──> 有序插件列表（含安装来源）+ 设置数据 + 导航数据
         │
         ├─ 逐个 fetch(entry) ──> Blob URL ──> import() ──> 校验 manifest
         │
@@ -148,7 +148,7 @@ plugins/builtin-*/src/  三个内置基础层插件（背景 / 搜索 / 导航�
 plugins/_shared/        插件共用的 DOM 与样式辅助（非独立插件）
 plugins/<id>/src/       扩展插件源码，构建为 web/public/plugins/<id>.js
 scripts/             构建、开发、二进制打包脚本
-docs/                架构、插件协议、接口、部署文档
+docs/                架构、插件协议、插件仓库、接口、部署文档
 ```
 
 ## 10. 开发与构建

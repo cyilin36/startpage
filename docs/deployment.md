@@ -2,6 +2,8 @@
 
 起始页支持三种运行方式：Docker 单容器、单二进制、源码运行。三种方式使用同一套数据目录结构，可互相迁移。
 
+从 git 仓库安装插件需运行环境提供 `git`；Docker 镜像已内置 `git` 与 `ca-certificates`。
+
 ## 1. Docker 单容器（推荐）
 
 ### 构建镜像
@@ -35,6 +37,7 @@ docker compose up -d --build
 
 - 容器入口以 root 启动，自动修正 `/data` 属主后降权为 `node` 用户（UID 1000）运行，绑定挂载无需手动 `chown`。
 - 数据目录 `/data` 为唯一持久卷；镜像内置健康检查，探测 `/api/health`。
+- 镜像内置 `git` 与 `ca-certificates`，无需额外安装即可从仓库安装插件。
 - 无需额外安装 Node.js 运行环境。
 
 ## 2. 单二进制
@@ -49,7 +52,7 @@ pnpm build:binary        # 生成 dist/startpage
 STARTPAGE_PASSWORD="你的访问密码" ./dist/startpage
 ```
 
-二进制内嵌前端静态资源，无需额外文件；数据目录默认为当前目录下的 `data/`。
+二进制内嵌前端静态资源，无需额外文件；数据目录默认为当前目录下的 `data/`。二进制不内嵌 `git`，从仓库安装插件需系统已安装 `git`。
 
 - 构建脚本会调用 Node SEA（Single Executable Application）流程，要求 Node.js 22 及以上。
 - 可用 `node scripts/build-binary.mjs --verify` 在构建后自动做一次健康检查与首页冒烟。
@@ -119,10 +122,10 @@ server {
 
 ```
 data/
-  state.json      # 插件列表、私有配置、导航数据
+  state.json      # 插件列表（含安装来源）、设置数据、导航数据
   auth.json       # 密码散列与会话密钥
   snapshots/      # 导航、配置与导入前快照
-  plugins/        # 远程插件镜像
+  plugins/        # 插件资源（远程镜像与仓库拉取）
   icons/          # 图标缓存
 ```
 
@@ -133,5 +136,6 @@ data/
 ## 安全建议
 
 - 公网部署必须设置 `STARTPAGE_PASSWORD`，并置于 HTTPS 反向代理之后。
-- 内置插件与远程插件均以同源脚本执行，仅从可信来源安装插件。
+- 内置插件、远程插件与仓库插件均以同源脚本执行，仅从可信来源安装插件。
+- 从 git 仓库安装时，服务端只读取并保存入口文件，不执行插件代码。
 - 图标代理会访问远程地址，允许内网地址以支持内网图标；不要将服务端口直接暴露到不可信网络。

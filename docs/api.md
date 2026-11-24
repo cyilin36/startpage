@@ -30,7 +30,7 @@
 | PUT | `/api/plugins` | `{ plugins }` 整体替换有序插件列表 → `ServerState` |
 | PATCH | `/api/plugins/:id` | `{ enabled?, entry?, manifest? }` → `ServerState` |
 | DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
-| PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件私有配置 |
+| PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件设置数据（`pluginSettings[id].data`） |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
 | POST | `/api/plugins/repository/preview` | `{ source }` 拉取 git 仓库、解析索引并缓存入口内容，返回 `{ ok, token, repository, plugins }` |
 | POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
@@ -57,7 +57,10 @@
 
 - `builtin`：内置插件，入口由内置注册表解析为 `/plugins/<id>.js`。
 - `/plugins/xxx.js` 形式的同源相对路径：由静态托管直接分发。
-- `http(s)://…`：安装时由服务端抓取并镜像，`entry` 指向 `/api/plugins/assets/<hash>.js`。
+- `http(s)://…` 单文件插件地址：安装时由服务端抓取并镜像，`entry` 指向 `/api/plugins/assets/<hash>.js`。
+- git 仓库地址：按仓库索引安装，入口保存为本地插件资源，`entry` 指向 `/api/plugins/assets/<hash>.js`，来源记录在 `origin`。
+
+`PUT /api/plugins` 接受并持久化以下插件条目的完整字段；`PATCH /api/plugins/:id` 只支持修改 `enabled`、`entry`、`manifest`。
 
 插件条目除 `id`、`enabled`、`source`、`entry` 外还保存：
 
@@ -199,7 +202,7 @@
 | --- | --- | --- |
 | `PORT` | `8787` | 监听端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATA_DIR` | `./data` | 数据目录（状态、快照、镜像插件、图标缓存） |
+| `DATA_DIR` | `./data` | 数据目录（状态、快照、插件资源、图标缓存） |
 | `STATIC_DIR` | `./dist/web` | 前端静态资源目录 |
 | `STARTPAGE_PASSWORD` | 空 | 访问密码；设置后强制鉴权 |
 | `STARTPAGE_AUTH` | 空 | 设为 `off` 关闭鉴权 |
@@ -212,6 +215,6 @@ data/
   state.json          # ServerState
   auth.json           # 密码散列与会话密钥
   snapshots/          # <kind>-<时间戳>-<随机>.json
-  plugins/            # 镜像的远程插件 <hash>.js
+  plugins/            # 插件资源：远程镜像与仓库入口 <hash>.js
   icons/              # 图标缓存 <hash>.<ext>
 ```
