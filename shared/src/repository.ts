@@ -21,7 +21,6 @@ import { isPlainObject } from './nav';
 
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,31}$/;
-const MAX_PLUGINS = 100;
 
 /** 是否为合法的插件 ID（与清单一致）。 */
 export function isRepositoryPluginId(value: unknown): value is string {
@@ -227,8 +226,6 @@ export function validateRepositoryIndex(
   const plugins: RepositoryIndexItem[] = [];
   if (!Array.isArray(raw.plugins) || raw.plugins.length === 0) {
     errors.push('plugins 必填且不能为空');
-  } else if (raw.plugins.length > MAX_PLUGINS) {
-    errors.push(`plugins 最多 ${MAX_PLUGINS} 项`);
   } else {
     const seenIds = new Set<string>();
     const seenEntries = new Set<string>();
