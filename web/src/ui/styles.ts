@@ -182,7 +182,7 @@ export const UI_STYLE_TEXT = `
 .sp-fab {
   position: fixed;
   right: max(18px, env(safe-area-inset-right, 0px));
-  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  top: max(18px, env(safe-area-inset-top, 0px));
   z-index: 1;
   display: inline-flex;
   align-items: center;
@@ -244,9 +244,9 @@ export const UI_STYLE_TEXT = `
   inset: 0;
   z-index: 2;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 18px;
   pointer-events: auto;
 }
 
@@ -859,6 +859,34 @@ export const UI_STYLE_TEXT = `
 .sp-settings-actions {
   margin-top: 10px;
   align-items: center;
+}
+
+/* ── 数据导入导出 ───────────────────────────────────────────────────── */
+
+.sp-data-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-top: 1px dashed var(--sp-border);
+}
+
+.sp-data-row:first-of-type {
+  border-top: 0;
+}
+
+.sp-data-row-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sp-data-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 /* ── 插件设置（表单与分栏） ─────────────────────────────────────────── */
@@ -1692,7 +1720,7 @@ export const UI_STYLE_TEXT = `
 
   .sp-fab {
     right: max(14px, env(safe-area-inset-right, 0px));
-    bottom: max(14px, env(safe-area-inset-bottom, 0px));
+    top: max(14px, env(safe-area-inset-top, 0px));
     width: 52px;
     height: 52px;
   }

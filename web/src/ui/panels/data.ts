@@ -119,94 +119,64 @@ export function createDataPanel(ctx: UiContext): Panel {
     status.hidden = false;
   }
 
-  // ── 导出 ─────────────────────────────────────────────────────────────
-  const exportSection = el('section', 'sp-section sp-section-flat');
-  const exportSettingsButton = el('button', 'sp-btn sp-btn-primary', '导出设置');
-  exportSettingsButton.type = 'button';
-  exportSettingsButton.dataset.action = 'export-settings';
-  exportSettingsButton.addEventListener('click', () => {
-    void runExport('settings');
-  });
-  const exportNavButton = el('button', 'sp-btn', '导出导航');
-  exportNavButton.type = 'button';
-  exportNavButton.dataset.action = 'export-nav';
-  exportNavButton.addEventListener('click', () => {
-    void runExport('nav');
-  });
-  const exportActions = el('div', 'sp-row');
-  exportActions.append(exportSettingsButton, exportNavButton);
-  exportSection.append(
-    el('h4', 'sp-section-title', '导出'),
-    el(
-      'p',
-      'sp-section-desc',
-      '设置与导航分别导出为独立 JSON 文件：设置包含排序与各插件设置数据（不含密码），导航包仅含导航数据。',
-    ),
-    exportActions,
-  );
-
-  // ── 导入 ─────────────────────────────────────────────────────────────
-  const importSection = el('section', 'sp-section');
-  importSection.append(
-    el('h4', 'sp-section-title', '导入配置'),
-    el('p', 'sp-section-desc', '选择配置文件或直接粘贴 JSON；导入前会自动创建快照。'),
-  );
-
-  const kindLabel = el('label', 'sp-label', '导入类型');
-  const kindSelect = el('select', 'sp-select');
-  kindSelect.dataset.role = 'import-kind';
-  kindSelect.setAttribute('aria-label', '导入类型');
-  for (const option of [
-    { value: 'settings', label: '设置（排序与插件设置数据）' },
-    { value: 'nav', label: '导航数据' },
-  ]) {
-    const node = el('option', undefined, option.label);
-    node.value = option.value;
-    kindSelect.appendChild(node);
-  }
-  kindSelect.id = `sp-import-kind-${seq}`;
-  kindLabel.htmlFor = kindSelect.id;
-
-  const fileLabel = el('label', 'sp-label', '配置文件');
-  fileLabel.htmlFor = `sp-import-file-${seq}`;
-  const fileInput = el('input', 'sp-file-input');
-  fileInput.type = 'file';
-  fileInput.id = `sp-import-file-${seq}`;
-  fileInput.accept = '.json,application/json';
-  fileInput.dataset.role = 'import-file';
-  fileInput.addEventListener('change', () => {
-    void loadFile();
-  });
-
-  const textareaLabel = el('label', 'sp-label', '配置包 JSON');
-  textareaLabel.htmlFor = `sp-import-text-${seq}`;
-  const textarea = el('textarea', 'sp-textarea');
-  textarea.id = `sp-import-text-${seq}`;
-  textarea.placeholder = '在此粘贴导出的配置包 JSON…';
-  textarea.spellcheck = false;
-  textarea.dataset.role = 'import-text';
-
-  const importButton = el('button', 'sp-btn sp-btn-primary', '开始导入');
-  importButton.type = 'button';
-  importButton.dataset.action = 'import';
-  importButton.addEventListener('click', () => {
-    void runImport();
-  });
+  // ── 导入导出 ─────────────────────────────────────────────────────────
+  const backupSection = el('section', 'sp-section sp-section-flat');
 
   const importResultBox = el('div', 'sp-result');
   importResultBox.dataset.role = 'import-result';
   importResultBox.hidden = true;
 
-  const importActions = el('div', 'sp-row');
-  importActions.appendChild(importButton);
-  importSection.append(
-    kindLabel,
-    kindSelect,
-    fileLabel,
-    fileInput,
-    textareaLabel,
-    textarea,
-    importActions,
+  function createBackupRow(title: string, kind: 'settings' | 'nav'): HTMLElement {
+    const row = el('div', 'sp-data-row');
+    const label = el('span', 'sp-data-row-label', title);
+    const actions = el('div', 'sp-data-row-actions');
+
+    const exportButton = el(
+      'button',
+      'sp-btn sp-btn-primary sp-btn-sm',
+      kind === 'settings' ? '导出设置' : '导出导航',
+    );
+    exportButton.type = 'button';
+    exportButton.dataset.action = kind === 'settings' ? 'export-settings' : 'export-nav';
+    exportButton.addEventListener('click', () => {
+      void runExport(kind, exportButton);
+    });
+
+    const fileInput = el('input', 'sp-file-input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.hidden = true;
+    fileInput.id = `sp-import-${kind}-${seq}`;
+    fileInput.dataset.role = `import-file-${kind}`;
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (file) void runImportFile(kind, file);
+      fileInput.value = '';
+    });
+
+    const importButton = el(
+      'button',
+      'sp-btn sp-btn-primary sp-btn-sm',
+      kind === 'settings' ? '导入设置' : '导入导航',
+    );
+    importButton.type = 'button';
+    importButton.dataset.action = kind === 'settings' ? 'import-settings' : 'import-nav';
+    importButton.addEventListener('click', () => fileInput.click());
+
+    actions.append(exportButton, importButton, fileInput);
+    row.append(label, actions);
+    return row;
+  }
+
+  backupSection.append(
+    el('h4', 'sp-section-title', '导入导出'),
+    el(
+      'p',
+      'sp-section-desc',
+      '设置与导航各自独立导出、导入，互不覆盖；导入前会自动创建快照。设置包不含密码。',
+    ),
+    createBackupRow('设置数据', 'settings'),
+    createBackupRow('导航数据', 'nav'),
     importResultBox,
   );
 
@@ -263,11 +233,10 @@ export function createDataPanel(ctx: UiContext): Panel {
     resetButton,
   );
 
-  element.append(head, status, exportSection, importSection, snapshotSection, dangerSection);
+  element.append(head, status, backupSection, snapshotSection, dangerSection);
 
   // ── 行为 ─────────────────────────────────────────────────────────────
-  async function runExport(kind: 'settings' | 'nav'): Promise<void> {
-    const button = kind === 'settings' ? exportSettingsButton : exportNavButton;
+  async function runExport(kind: 'settings' | 'nav', button: HTMLButtonElement): Promise<void> {
     setBusy(button, true, '导出中…');
     try {
       const pkg = kind === 'settings' ? await host.exportSettings() : await host.exportNav();
@@ -278,35 +247,16 @@ export function createDataPanel(ctx: UiContext): Panel {
           : new Date().toISOString().slice(0, 10);
       const downloaded = downloadJson(json, `startpage-${kind}-${date}.json`);
       const copied = await copyText(json);
-      if (!copied) textarea.value = json;
       const label = kind === 'settings' ? '设置' : '导航';
       const parts = [`${label}已导出（${formatBytes(byteSize(pkg))}）。`];
       parts.push(downloaded ? '已触发 JSON 文件下载。' : '当前环境不支持自动下载。');
-      parts.push(
-        copied
-          ? '已复制到剪贴板。'
-          : '剪贴板不可用，导出内容已填入下方导入文本框，可手动复制。',
-      );
+      parts.push(copied ? '已复制到剪贴板。' : '剪贴板不可用，可通过下载的文件保存导出内容。');
       setStatus(parts.join(''), downloaded || copied ? 'success' : 'warn');
       ctx.toast(`${label}已导出`, 'success');
     } catch (error) {
       setStatus(`导出失败：${messageOf(error)}`, 'error');
     } finally {
       setBusy(button, false);
-    }
-  }
-
-  async function loadFile(): Promise<void> {
-    const file = fileInput.files && fileInput.files[0];
-    if (!file) return;
-    try {
-      const text = await readFileText(file);
-      textarea.value = text;
-      setStatus(`已读取文件「${file.name}」，请确认导入模式后开始导入。`, 'info');
-    } catch (error) {
-      setStatus(`读取文件失败：${messageOf(error)}`, 'error');
-    } finally {
-      fileInput.value = '';
     }
   }
 
@@ -360,32 +310,25 @@ export function createDataPanel(ctx: UiContext): Panel {
     }
   }
 
-  async function runImport(): Promise<void> {
-    const raw = textarea.value.trim();
-    if (!raw) {
-      setStatus('请粘贴配置包 JSON 或选择 JSON 文件。', 'error');
-      textarea.focus();
-      return;
-    }
+  async function runImportFile(kind: 'settings' | 'nav', file: File): Promise<void> {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(raw);
+      const text = await readFileText(file);
+      parsed = JSON.parse(text);
     } catch (error) {
-      setStatus(`JSON 解析失败：${messageOf(error)}`, 'error');
+      setStatus(`读取或解析文件失败：${messageOf(error)}`, 'error');
       return;
     }
-    const kind = kindSelect.value === 'nav' ? 'nav' : 'settings';
-    const mode: ImportResultMode = kind;
-    setBusy(importButton, true, '导入中…');
+    const label = kind === 'settings' ? '设置' : '导航';
+    setStatus(`正在导入${label}，导入前会自动创建快照。`, 'info');
     renderImportResult(null);
-    setStatus('正在导入，导入前会自动创建快照。', 'info');
     try {
       const result =
         kind === 'settings' ? await host.importSettings(parsed) : await host.importNav(parsed);
-      renderImportResult(result, mode);
+      renderImportResult(result, kind);
       if (result.ok) {
-        setStatus(kind === 'settings' ? '设置已导入并生效。' : '导航数据已导入并生效。', 'success');
-        ctx.toast('导入完成', 'success');
+        setStatus(`${label}已导入并生效。`, 'success');
+        ctx.toast(`${label}导入完成`, 'success');
         ctx.refresh();
         void loadSnapshots();
       } else {
@@ -393,8 +336,6 @@ export function createDataPanel(ctx: UiContext): Panel {
       }
     } catch (error) {
       setStatus(`导入失败：${messageOf(error)}`, 'error');
-    } finally {
-      setBusy(importButton, false);
     }
   }
 
