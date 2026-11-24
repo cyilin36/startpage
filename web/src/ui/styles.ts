@@ -244,8 +244,8 @@ export const UI_STYLE_TEXT = `
   inset: 0;
   z-index: 2;
   display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: center;
   padding: 18px;
   pointer-events: auto;
 }
