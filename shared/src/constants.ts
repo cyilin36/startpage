@@ -77,8 +77,8 @@ export const BUILTIN_PLUGINS: readonly BuiltinPluginDescriptor[] = [
 ] as const;
 
 /**
- * 固定在有序列表最底层的基础插件。它们始终位于扩展插件之下，
- * 排序只允许在基础层内部调整；扩展插件只能叠放在基础层之上。
+ * 固定在有序列表最底层的基础插件。它们始终位于扩展插件之下且顺序固定，
+ * 不可排序；扩展插件只能叠放在基础层之上。
  */
 export const BASE_LAYER_PLUGIN_IDS = [
   'builtin-background',

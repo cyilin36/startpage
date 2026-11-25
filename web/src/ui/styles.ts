@@ -266,7 +266,9 @@ export const UI_STYLE_TEXT = `
   width: var(--sp-settings-dialog-width);
   height: var(--sp-settings-dialog-height);
   max-height: calc(100vh - 40px);
+  /* 对话框自身不滚动：内容区负责滚动；clip 同时阻止聚焦时浏览器滚动对话框。 */
   overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--sp-settings-border);
   border-radius: var(--sp-settings-radius);
   background: var(--sp-settings-surface);
@@ -759,6 +761,8 @@ export const UI_STYLE_TEXT = `
 /* ── 开关 ───────────────────────────────────────────────────────────── */
 
 .sp-switch {
+  /* 隐藏 checkbox 的定位祖先：否则它会以对话框为包含块，聚焦时带动对话框滚动。 */
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1184,6 +1188,11 @@ ${COLOR_PICKER_STYLES}
 
 .sp-drag-handle:active {
   cursor: grabbing;
+}
+
+.sp-drag-handle:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
 
 .sp-drag-handle:focus-visible {

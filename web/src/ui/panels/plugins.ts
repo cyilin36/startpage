@@ -467,10 +467,17 @@ export function createPluginsPanel(ctx: UiContext): Panel {
 
     const handle = el('button', 'sp-drag-handle', '⠿');
     handle.type = 'button';
-    handle.draggable = true;
+    // 基础层插件顺序固定，不提供拖动排序。
+    handle.draggable = !plugin.baseLayer;
+    handle.disabled = plugin.baseLayer;
     handle.dataset.action = 'drag-handle';
-    handle.title = '拖动调整顺序';
-    handle.setAttribute('aria-label', `拖动排序：${plugin.name || plugin.id}`);
+    handle.title = plugin.baseLayer ? '基础层插件顺序固定，不可排序' : '拖动调整顺序';
+    handle.setAttribute(
+      'aria-label',
+      plugin.baseLayer
+        ? `基础层插件 ${plugin.name || plugin.id}，顺序固定`
+        : `拖动排序：${plugin.name || plugin.id}`,
+    );
 
     const index = el('span', 'sp-order');
     const main = el('div', 'sp-plugin-main');
@@ -554,6 +561,10 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     });
 
     handle.addEventListener('dragstart', (event) => {
+      if (rowState.plugin.baseLayer) {
+        event.preventDefault();
+        return;
+      }
       dragId = rowState.plugin.id;
       root.classList.add('sp-dragging');
       const transfer = (event as DragEvent).dataTransfer;
@@ -734,7 +745,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     // 基础层插件固定位置，不提供排序操作。
     row.moveUp.disabled = plugin.baseLayer || !sameGroup(previous);
     row.moveDown.disabled = plugin.baseLayer || !sameGroup(next);
-    row.moveUp.title = plugin.baseLayer ? '基础层内部可调整顺序' : '调整叠放顺序';
+    row.moveUp.title = plugin.baseLayer ? '基础层插件顺序固定，不可排序' : '调整叠放顺序';
     row.moveDown.title = row.moveUp.title;
     row.moveUp.setAttribute('aria-label', `上移插件 ${plugin.name || plugin.id}`);
     row.moveDown.setAttribute('aria-label', `下移插件 ${plugin.name || plugin.id}`);
