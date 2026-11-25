@@ -158,16 +158,16 @@
 
 ## 设置数据与分包导出
 
-设置数据（`data.settings`）与导航数据（`data.nav`）分别导出、分别导入，互不覆盖。
+设置数据（`data.settings`）与导航数据（`data.nav`）分别导出、分别导入，互不覆盖。导入和导出均不创建快照。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/settings/export` | 生成设置包（`kind: 'settings'`），只含 `pluginOrder` 与 `pluginSettings`，**不含密码** |
 | PATCH | `/api/settings/plugins/:id` | `{ enabled }` 切换该插件设置是否生效 |
 | DELETE | `/api/settings/plugins/:id` | 删除孤立插件设置项（插件仍存在时返回 400） |
-| POST | `/api/settings/import` | `{ package }` → 更新设置数据并按 `pluginOrder` 重排插件；生成导入快照 |
+| POST | `/api/settings/import` | `{ package }` → 更新设置数据并按 `pluginOrder` 重排插件 |
 | GET | `/api/nav/export` | 生成导航包（`kind: 'nav'`），只含 `data.nav` |
-| POST | `/api/nav/import` | `{ package }` → 只更新导航数据；生成导入快照 |
+| POST | `/api/nav/import` | `{ package }` → 只更新导航数据 |
 
 - 密码仅保存在服务端 `auth.json`，永不下发浏览器，也不出现在任何导出包中。
 - 设置项结构为 `{ enabled, data }`；`enabled` 由用户控制，决定该插件设置是否生效。
@@ -178,7 +178,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/snapshots?kind=nav\|config\|import&limit=` | 快照元数据列表 |
+| GET | `/api/snapshots?kind=nav\|config&limit=` | 快照元数据列表 |
 | GET | `/api/snapshots/:id` | `{ meta, payload }` 完整快照 |
 | POST | `/api/snapshots/:id/restore` | 回滚到该快照 → `ServerState` |
 | GET | `/api/config/export` | 生成旧版合并包 `GlobalConfigPackage`（兼容保留，建议改用分包导出） |
@@ -188,7 +188,7 @@
 导入语义：
 
 - `full`：整体替换插件列表、设置数据与导航数据；`nav`：只替换导航数据。
-- 导入前自动生成 `import` 类型快照。
+- 合并包的导入和导出也不创建快照。
 - 包内插件在当前环境无法恢复时保留占位、标记缺失，不阻断其余部分。
 - 配置包保留插件的 `origin` 与 `info`；`full` 导入时 `git` 来源插件按记录重新拉取，失败则保留占位并给出警告。
 

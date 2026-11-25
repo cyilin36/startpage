@@ -397,8 +397,6 @@ export type ImportResultMode = ImportMode | 'settings';
 export interface ImportResult {
   ok: boolean;
   mode: ImportResultMode;
-  /** 导入前自动快照的 ID。 */
-  snapshotId?: string;
   /** 导入包中无法恢复的外部插件。 */
   missingPlugins: string[];
   warnings: string[];
@@ -406,7 +404,7 @@ export interface ImportResult {
 }
 
 /** 快照类型。 */
-export type SnapshotKind = 'nav' | 'config' | 'import';
+export type SnapshotKind = 'nav' | 'config';
 
 export interface SnapshotMeta {
   id: string;

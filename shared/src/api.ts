@@ -206,5 +206,4 @@ export type SnapshotQuery = {
 export const SNAPSHOT_KIND_LABEL: Record<SnapshotKind, string> = {
   nav: '导航数据',
   config: '全局配置',
-  import: '导入前配置',
 };

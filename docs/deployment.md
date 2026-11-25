@@ -124,7 +124,7 @@ server {
 data/
   state.json      # 插件列表（含安装来源）、设置数据（含上传文件）、导航数据
   auth.json       # 密码散列与会话密钥
-  snapshots/      # 导航、配置与导入前快照
+  snapshots/      # 导航与配置的历史快照
   plugins/        # 插件资源（远程镜像与仓库拉取）
   icons/          # 图标缓存
   plugin-storage/ # 插件私有数据（不进入设置包与快照）

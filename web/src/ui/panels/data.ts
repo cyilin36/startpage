@@ -1,8 +1,5 @@
 /**
  * 数据面板：导出 / 导入 / 快照与回滚 / 恢复默认主界面。
- *
- * 所有破坏性操作都经系统层内置确认对话框二次确认；导入与回滚由宿主负责
- * 自动创建导入前 / 回滚前快照。
  */
 import { SNAPSHOT_KIND_LABEL, byteSize } from '@shared';
 import type {
@@ -98,11 +95,6 @@ export function createDataPanel(ctx: UiContext): Panel {
   const headText = el('div');
   headText.append(
     el('h3', 'sp-panel-title', '数据与备份'),
-    el(
-      'p',
-      'sp-panel-desc',
-      '导出配置包、导入配置、查看快照并回滚；导入与回滚前宿主会自动创建快照。',
-    ),
   );
   head.append(headText);
 
@@ -173,7 +165,7 @@ export function createDataPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-section-desc',
-      '设置与导航各自独立导出、导入，互不覆盖；导入前会自动创建快照。设置包不含密码。',
+      '设置与导航分别导入，互不覆盖。设置包不含密码。',
     ),
     createBackupRow('设置数据', 'settings'),
     createBackupRow('导航数据', 'nav'),
@@ -292,9 +284,6 @@ export function createDataPanel(ctx: UiContext): Panel {
       ),
     );
     if (result.error) appendResultGroup(importResultBox, '错误', [result.error]);
-    if (result.snapshotId) {
-      appendResultGroup(importResultBox, '导入前快照', [result.snapshotId]);
-    }
     appendResultGroup(
       importResultBox,
       '缺少来源的插件（需手动安装）',
@@ -320,7 +309,7 @@ export function createDataPanel(ctx: UiContext): Panel {
       return;
     }
     const label = kind === 'settings' ? '设置' : '导航';
-    setStatus(`正在导入${label}，导入前会自动创建快照。`, 'info');
+    setStatus(`正在导入${label}…`, 'info');
     renderImportResult(null);
     try {
       const result =
@@ -330,7 +319,6 @@ export function createDataPanel(ctx: UiContext): Panel {
         setStatus(`${label}已导入并生效。`, 'success');
         ctx.toast(`${label}导入完成`, 'success');
         ctx.refresh();
-        void loadSnapshots();
       } else {
         setStatus(`导入失败：${result.error ?? '未知错误'}`, 'error');
       }
@@ -360,7 +348,7 @@ export function createDataPanel(ctx: UiContext): Panel {
     snapshotList.replaceChildren();
     if (items.length === 0) {
       snapshotList.appendChild(
-        el('div', 'sp-empty', '暂无快照。导航写入、导入与回滚前会自动保留快照。'),
+        el('div', 'sp-empty', '暂无快照。'),
       );
       return;
     }

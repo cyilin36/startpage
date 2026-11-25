@@ -410,7 +410,7 @@ async function applyNavImport(deps: AppDependencies, rawPackage: unknown): Promi
   return { state, missingPlugins: [], warnings };
 }
 
-async function handleImport(deps: AppDependencies, req: IncomingMessage): Promise<ImportOutcome & { snapshotId: string; mode: ImportMode }> {
+async function handleImport(deps: AppDependencies, req: IncomingMessage): Promise<ImportOutcome & { mode: ImportMode }> {
   const body = await readJsonBody(req);
   if (!isPlainObject(body)) throw new HttpError(400, '请求体必须是对象');
   const mode = body.mode;
@@ -418,13 +418,8 @@ async function handleImport(deps: AppDependencies, req: IncomingMessage): Promis
     throw new HttpError(400, "mode 必须是 'full' 或 'nav'");
   }
   if (!('package' in body)) throw new HttpError(400, '缺少 package 字段');
-  const snapshot = await deps.store.writeSnapshot(
-    'import',
-    deps.store.getState(),
-    `导入前自动快照（${mode}）`,
-  );
   const outcome = await applyImport(deps, mode, body.package);
-  return { ...outcome, snapshotId: snapshot.id, mode };
+  return { ...outcome, mode };
 }
 
 async function routeRequest(
@@ -810,7 +805,7 @@ async function routeRequest(
     let kind: SnapshotKind | undefined;
     if (kindRaw !== null && kindRaw !== '') {
       if (!isSnapshotKind(kindRaw)) {
-        throw new HttpError(400, 'kind 必须是 nav、config 或 import');
+        throw new HttpError(400, 'kind 必须是 nav 或 config');
       }
       kind = kindRaw;
     }
@@ -894,12 +889,10 @@ async function routeRequest(
     if (!isPlainObject(body) || !('package' in body)) {
       throw new HttpError(400, '缺少 package 字段');
     }
-    const snapshot = await store.writeSnapshot('import', store.getState(), '导入设置前自动快照');
     const outcome = await applySettingsImport(deps, body.package);
     sendJson(res, 200, {
       ok: true,
       mode: 'settings',
-      snapshotId: snapshot.id,
       missingPlugins: outcome.missingPlugins,
       warnings: outcome.warnings,
       state: outcome.state,
@@ -913,12 +906,10 @@ async function routeRequest(
     if (!isPlainObject(body) || !('package' in body)) {
       throw new HttpError(400, '缺少 package 字段');
     }
-    const snapshot = await store.writeSnapshot('import', store.getState(), '导入导航前自动快照');
     const outcome = await applyNavImport(deps, body.package);
     sendJson(res, 200, {
       ok: true,
       mode: 'nav',
-      snapshotId: snapshot.id,
       missingPlugins: outcome.missingPlugins,
       warnings: outcome.warnings,
       state: outcome.state,
@@ -938,7 +929,6 @@ async function routeRequest(
     sendJson(res, 200, {
       ok: true,
       mode: outcome.mode,
-      snapshotId: outcome.snapshotId,
       missingPlugins: outcome.missingPlugins,
       warnings: outcome.warnings,
       state: outcome.state,

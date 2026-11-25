@@ -33,9 +33,9 @@ import {
   writeFileAtomic,
 } from './util';
 
-const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['nav', 'config', 'import'];
-const SNAPSHOT_FILE_PATTERN = /^(nav|config|import)-\d{8}T\d{9}Z-[a-f0-9]{8}\.json$/;
-const SNAPSHOT_ID_PATTERN = /^(nav|config|import)-\d{8}T\d{9}Z-[a-f0-9]{8}$/;
+const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['nav', 'config'];
+const SNAPSHOT_FILE_PATTERN = /^(nav|config)-\d{8}T\d{9}Z-[a-f0-9]{8}\.json$/;
+const SNAPSHOT_ID_PATTERN = /^(nav|config)-\d{8}T\d{9}Z-[a-f0-9]{8}$/;
 const ICON_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PLUGIN_ASSET_FILE_PATTERN = /^([a-f0-9]{16,64})(?:\.js)?$/;
 const PLUGIN_STORAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

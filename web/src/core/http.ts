@@ -110,7 +110,6 @@ function normalizeImportResult(payload: unknown, mode: ImportMode): ImportResult
       missingPlugins,
       warnings,
     };
-    if (typeof payload.snapshotId === 'string') result.snapshotId = payload.snapshotId;
     if (typeof payload.error === 'string') result.error = payload.error;
     return result;
   }
