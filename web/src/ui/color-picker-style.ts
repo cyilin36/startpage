@@ -5,7 +5,8 @@ export const COLOR_PICKER_STYLES = `
 }
 .sp-cp-chip, .sp-cp-preset {
   position: relative; overflow: hidden; display: block; box-sizing: border-box;
-  border: 1px solid var(--sp-border, #959ba2); padding: 0; cursor: pointer;
+  border: 1px solid var(--sp-text-muted, #737980); padding: 0; cursor: pointer;
+  background-clip: padding-box;
 }
 .sp-cp-chip { width: 30px; height: 30px; border-radius: 6px; }
 .sp-cp-chip::after, .sp-cp-preset::after {
@@ -23,7 +24,8 @@ export const COLOR_PICKER_STYLES = `
 .sp-cp-sv {
   position: relative; box-sizing: border-box; aspect-ratio: 1.55; width: 100%;
   touch-action: none; cursor: crosshair; border-radius: 5px;
-  background: linear-gradient(to top, black, transparent), linear-gradient(to right, white, transparent), hsl(var(--cp-h, 0) 100% 50%);
+  border: 1px solid var(--sp-text-muted, #737980);
+  background: linear-gradient(to top, black, transparent) padding-box, linear-gradient(to right, white, transparent) padding-box, hsl(var(--cp-h, 0) 100% 50%) padding-box;
 }
 .sp-cp-dot { position: absolute; pointer-events: none; width: 10px; height: 10px; border: 2px solid white;
   border-radius: 50%; box-shadow: 0 0 0 1px #0009; transform: translate(-50%, -50%); }

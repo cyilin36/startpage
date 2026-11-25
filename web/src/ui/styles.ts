@@ -1039,6 +1039,10 @@ export const UI_STYLE_TEXT = `
   border-top: 1px dashed var(--sp-border);
 }
 
+.sp-field:has(.sp-cp) {
+  border-top-style: solid;
+}
+
 .sp-field:first-of-type {
   border-top: 0;
 }

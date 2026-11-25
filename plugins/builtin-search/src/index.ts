@@ -21,6 +21,7 @@ import type { Overlay } from '../../_shared/dom';
 import { engineIcon } from './icons';
 import {
   DEFAULT_PLACEHOLDER,
+  DEFAULT_SEARCH_COLORS,
   buildSearchUrl,
   isUsableSearchTemplate,
   normalizeSearchConfig,
@@ -81,6 +82,15 @@ const manifest: PluginManifest = {
           },
         ],
       },
+      {
+        id: 'appearance',
+        title: '搜索框外观',
+        fields: [
+          { key: 'search.textColor', type: 'color', label: '文本颜色', default: DEFAULT_SEARCH_COLORS.textColor },
+          { key: 'search.borderColor', type: 'color', label: '边框颜色', default: DEFAULT_SEARCH_COLORS.borderColor },
+          { key: 'search.backgroundColor', type: 'color', label: '背景颜色', default: DEFAULT_SEARCH_COLORS.backgroundColor },
+        ],
+      },
     ],
   },
 };
@@ -114,14 +124,14 @@ const STYLES = `
   display: flex;
   align-items: center;
   padding: 0 4px;
-  border: 1px solid rgba(255, 255, 255, .68);
+  border: 1px solid var(--search-border);
   border-radius: 16px;
-  background: rgba(25, 23, 29, .46);
+  background-color: var(--search-background);
+  color: var(--search-text);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
-  transition: border-color .16s ease;
 }
-.search-card:focus-within { border-color: white; }
+.search-card:focus-within { outline: 1px solid var(--search-border); }
 .search-input {
   flex: 1;
   min-width: 0;
@@ -129,11 +139,11 @@ const STYLES = `
   border: 0;
   outline: none;
   background: transparent;
-  color: #fff;
+  color: inherit;
   font: inherit;
   font-size: 16px;
 }
-.search-input::placeholder { color: rgba(245, 245, 245, .68); }
+.search-input::placeholder { color: currentColor; opacity: .68; }
 .search-engine, .search-submit {
   flex: none;
   display: grid;
@@ -144,11 +154,11 @@ const STYLES = `
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: white;
+  color: inherit;
   cursor: pointer;
 }
 .search-engine:hover, .search-engine.is-active, .search-submit:hover { background: rgba(255, 255, 255, .1); }
-.search-engine:focus-visible, .search-submit:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+.search-engine:focus-visible, .search-submit:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .engine-icon, .search-submit .icon { display: grid; width: 22px; height: 22px; }
 .engine-icon svg, .search-submit svg { width: 100%; height: 100%; }
 .engine-menu {
@@ -397,6 +407,9 @@ class SearchPlugin {
 
   private applyConfig(): void {
     if (!this.refs) return;
+    this.refs.card.style.setProperty('--search-text', this.config.textColor);
+    this.refs.card.style.setProperty('--search-border', this.config.borderColor);
+    this.refs.card.style.setProperty('--search-background', this.config.backgroundColor);
     this.refs.input.placeholder = this.config.placeholder;
     const label = `切换搜索引擎：${searchEngineLabel(this.config.engine)}`;
     this.refs.engineButton.replaceChildren(engineIcon(this.config.engine));

@@ -49,7 +49,18 @@ export const SEARCH_ENGINES: readonly SearchEngineDefinition[] = [
 export const DEFAULT_PLACEHOLDER = '请输入搜索内容';
 export const DEFAULT_SEARCH_TEMPLATE = SEARCH_ENGINES[0].template;
 
-export interface SearchConfig {
+export const DEFAULT_SEARCH_COLORS = {
+  textColor: '#ffffff',
+  borderColor: '#ffffffad',
+  backgroundColor: '#19171d75',
+};
+
+function normalizeColor(raw: unknown, fallback: string): string {
+  const value = asString(raw).trim();
+  return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value) ? value : fallback;
+}
+
+export interface SearchConfig extends Record<keyof typeof DEFAULT_SEARCH_COLORS, string> {
   engine: SearchEngineId;
   /** 自定义搜索模板，必须包含 `{q}`。 */
   customTemplate: string;
@@ -64,6 +75,7 @@ export function createDefaultSearchConfig(): SearchConfig {
     customTemplate: DEFAULT_SEARCH_TEMPLATE,
     placeholder: DEFAULT_PLACEHOLDER,
     openInNewTab: true,
+    ...DEFAULT_SEARCH_COLORS,
   };
 }
 
@@ -79,6 +91,9 @@ export function normalizeSearchConfig(raw: unknown): SearchConfig {
     customTemplate: customTemplate || defaults.customTemplate,
     placeholder: trimTo(asString(source.placeholder, defaults.placeholder), 60) || defaults.placeholder,
     openInNewTab: asBoolean(source.openInNewTab, defaults.openInNewTab),
+    textColor: normalizeColor(source.textColor, defaults.textColor),
+    borderColor: normalizeColor(source.borderColor, defaults.borderColor),
+    backgroundColor: normalizeColor(source.backgroundColor, defaults.backgroundColor),
   };
 }
 
