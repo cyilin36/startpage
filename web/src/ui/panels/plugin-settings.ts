@@ -9,7 +9,6 @@ import {
   cloneSettingsData,
   coerceFieldValue,
   defaultFieldValue,
-  isHexColor,
   readFieldValue,
   readFileFieldValue,
   setSettingValue,
@@ -21,6 +20,7 @@ import type {
   SettingsField,
   SettingsFileValue,
 } from '@shared';
+import { createColorPicker } from '../color-picker';
 import type { Panel, UiContext } from '../context';
 import { el, messageOf, setBusy } from '../dom';
 
@@ -175,36 +175,10 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
       break;
     }
     case 'color': {
-      const row = el('div', 'sp-color-row');
-      const swatch = el('span', 'sp-color-swatch');
-      swatch.style.setProperty('background', String(current) || 'transparent');
-      const input = el('input', 'sp-input');
-      input.type = 'text';
-      input.id = controlId;
-      if (field.placeholder) input.placeholder = field.placeholder;
-      input.value = String(current);
-      input.addEventListener('input', () => {
-        swatch.style.setProperty('background', input.value || 'transparent');
-      });
-      let picker: HTMLInputElement | null = null;
-      if (isHexColor(String(current)) || !String(current)) {
-        picker = el('input', 'sp-color-picker');
-        picker.type = 'color';
-        picker.setAttribute('aria-label', `${field.label} 颜色选择器`);
-        picker.value = isHexColor(input.value) ? input.value : '#000000';
-        picker.addEventListener('input', () => {
-          input.value = picker!.value;
-          swatch.style.setProperty('background', input.value);
-        });
-      }
-      row.append(swatch, input);
-      if (picker) row.appendChild(picker);
-      control.appendChild(row);
-      read = () => input.value;
-      setDefault = () => {
-        input.value = String(defaultFieldValue(field));
-        swatch.style.setProperty('background', input.value || 'transparent');
-      };
+      const picker = createColorPicker(controlId, field.label, String(current));
+      control.appendChild(picker.node);
+      read = picker.read;
+      setDefault = () => picker.setValue(String(defaultFieldValue(field)));
       break;
     }
     case 'file': {
@@ -237,9 +211,21 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
       const status = el('span', 'sp-muted');
       status.setAttribute('role', 'status');
 
+      let revision = 0;
+      const invalidateRead = (): void => {
+        revision++;
+        wrapper.removeAttribute('aria-busy');
+        status.textContent = '';
+      };
       const updateView = (): void => {
         list.replaceChildren();
         for (const [index, file] of selected.entries()) {
+          if (field.accept === 'image/*' && /^data:image\/[\w.+-]+;base64,/i.test(file.dataUrl)) {
+            const preview = el('img', 'sp-file-preview');
+            preview.alt = file.name;
+            preview.src = file.dataUrl;
+            list.appendChild(preview);
+          }
           const item = el('div', 'sp-file-item');
           item.appendChild(el('span', 'sp-file-name', file.name));
           item.appendChild(
@@ -249,6 +235,7 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
           remove.type = 'button';
           remove.dataset.action = 'remove-file';
           remove.addEventListener('click', () => {
+            invalidateRead();
             selected = selected.filter((_, current) => current !== index);
             updateView();
           });
@@ -265,25 +252,33 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
 
       pick.addEventListener('click', () => input.click());
       clear.addEventListener('click', () => {
+        invalidateRead();
         selected = [];
         input.value = '';
-        status.textContent = '';
         updateView();
       });
       input.addEventListener('change', () => {
         void (async () => {
           const files = Array.from(input.files ?? []);
           if (files.length === 0) return;
+          const currentRead = ++revision;
+          wrapper.setAttribute('aria-busy', 'true');
           status.textContent = '读取中…';
           try {
+            if (field.accept === 'image/*' && files.some(file => !file.type.startsWith('image/'))) {
+              throw new Error('请选择图片文件');
+            }
             const values: SettingsFileValue[] = [];
             for (const file of files) values.push(await readFileAsSettingValue(file));
+            if (currentRead !== revision) return;
             const last = values[values.length - 1];
             selected = multiple ? [...selected, ...values] : last ? [last] : [];
             status.textContent = '';
           } catch (error) {
+            if (currentRead !== revision) return;
             status.textContent = `读取失败：${messageOf(error)}`;
           }
+          wrapper.removeAttribute('aria-busy');
           input.value = '';
           updateView();
         })();
@@ -296,9 +291,9 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
       read = () =>
         multiple ? selected.map((file) => ({ ...file })) : selected[0] ? { ...selected[0] } : null;
       setDefault = () => {
+        invalidateRead();
         selected = [];
         input.value = '';
-        status.textContent = '';
         updateView();
       };
       break;
@@ -505,6 +500,10 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       status.textContent = '已填入默认值，点击保存后生效';
     });
     save.addEventListener('click', () => {
+      if (form.querySelector('[aria-busy="true"]')) {
+        status.textContent = '文件读取中，请稍后保存';
+        return;
+      }
       const data = cloneSettingsData(entry.data);
       const errors: string[] = [];
       for (const control of controls) {

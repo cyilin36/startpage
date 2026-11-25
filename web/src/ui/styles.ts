@@ -8,6 +8,8 @@
  * 因此核心提供的变量始终优先；即使脱离核心单独使用，界面仍可正常显示与切换明暗。
  */
 
+import { COLOR_PICKER_STYLES } from './color-picker-style';
+
 const STYLE_ID = 'sp-ui-styles';
 
 export const UI_STYLE_TEXT = `
@@ -1064,27 +1066,15 @@ export const UI_STYLE_TEXT = `
   display: none;
 }
 
-.sp-color-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+${COLOR_PICKER_STYLES}
 
-.sp-color-swatch {
-  flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--sp-border);
+.sp-file-preview {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
   border-radius: 6px;
-}
-
-.sp-color-picker {
-  width: 34px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid var(--sp-border);
-  border-radius: 6px;
-  background: transparent;
+  background: var(--sp-surface-2);
 }
 
 .sp-range-row {

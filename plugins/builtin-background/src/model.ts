@@ -51,7 +51,7 @@ export interface BackgroundConfig {
   imageUrl: string;
   /** 上传的图片文件，随设置数据保存；优先生效。 */
   image: BackgroundImageFile | null;
-  /** 图片模糊半径（px）。 */
+  /** 背景层模糊半径（px）。 */
   blur: number;
   /** 遮罩不透明度（0–1）。 */
   overlay: number;
@@ -63,7 +63,7 @@ export interface BackgroundImageFile {
   dataUrl: string;
 }
 
-const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,/i;
+const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/]+={0,2}$/i;
 
 const CSS_HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const CSS_FUNCTION_COLOR = /^(?:rgb|rgba|hsl|hsla)\([^()]{1,96}\)$/i;
@@ -89,12 +89,12 @@ export function createDefaultBackgroundConfig(): BackgroundConfig {
     color: '#0f172a',
     imageUrl: '',
     image: null,
-    blur: 12,
-    overlay: 0.35,
+    blur: 0,
+    overlay: 0,
   };
 }
 
-/** 校验上传图片：仅接受 `data:image/*;base64,`，不解析内容。 */
+/** 仅接受媒体类型为图片且载荷非空的 base64 data URL；不解码图像。 */
 export function normalizeImageFile(raw: unknown): BackgroundImageFile | null {
   const source = asRecord(raw);
   const dataUrl = asString(source.dataUrl);
@@ -138,47 +138,34 @@ export function gradientCss(background: BackgroundConfig): string {
   return `linear-gradient(${background.gradientAngle}deg, ${background.gradientFrom}, ${background.gradientTo})`;
 }
 
-/**
- * 计算背景层与遮罩层样式。
- *
- * 「跟随主题」直接使用核心提供的主题变量，明暗切换无需重新渲染。
- */
+/** 先选择背景来源，再把模糊和遮罩应用到各自的层。 */
 export function backgroundCss(background: BackgroundConfig): BackgroundLayerStyles {
-  if (background.type === 'theme') {
-    return {
-      mode: 'theme',
-      layer: { background: 'var(--sp-bg, #17181c)' },
-      overlay: { display: 'none' },
-    };
+  const imageUrl = background.image?.dataUrl ?? background.imageUrl;
+  const mode = background.type === 'image' && !imageUrl ? 'gradient' : background.type;
+  const layer: Record<string, string> = {};
+  switch (mode) {
+    case 'theme':
+      layer.background = 'var(--sp-bg, #17181c)';
+      break;
+    case 'solid':
+      layer.backgroundColor = background.color;
+      break;
+    case 'gradient':
+      layer.backgroundImage = gradientCss(background);
+      break;
+    case 'image':
+      layer.backgroundImage = `url("${imageUrl}")`;
+      layer.backgroundSize = 'cover';
+      layer.backgroundPosition = 'center center';
+      layer.backgroundRepeat = 'no-repeat';
+      break;
   }
-
-  const overlay: Record<string, string> =
-    background.overlay > 0
-      ? { backgroundColor: `rgba(0, 0, 0, ${background.overlay})` }
-      : { display: 'none' };
-
-  if (background.type === 'image') {
-    const imageUrl = background.image?.dataUrl ?? background.imageUrl;
-    if (imageUrl) {
-      const layer: Record<string, string> = {
-        backgroundImage: `url("${imageUrl}")`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center center',
-        backgroundRepeat: 'no-repeat',
-      };
-      if (background.blur > 0) {
-        // 模糊会在边缘产生透明过渡，轻微放大以遮盖。
-        layer.filter = `blur(${background.blur}px)`;
-        layer.transform = 'scale(1.08)';
-      }
-      return { mode: 'image', layer, overlay };
-    }
+  if (background.blur > 0) {
+    layer.filter = `blur(${background.blur}px)`;
+    layer.transform = 'scale(1.08)'; // 覆盖模糊边缘的透明过渡。
   }
-
-  if (background.type === 'solid') {
-    return { mode: 'solid', layer: { backgroundColor: background.color }, overlay };
-  }
-
-  // 渐变；图片模式缺少可用地址时同样回退到渐变，避免空白背景。
-  return { mode: 'gradient', layer: { backgroundImage: gradientCss(background) }, overlay };
+  const overlay: Record<string, string> = background.overlay > 0
+    ? { backgroundColor: `rgba(0, 0, 0, ${background.overlay})` }
+    : { display: 'none' };
+  return { mode, layer, overlay };
 }
