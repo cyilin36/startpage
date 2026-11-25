@@ -1063,6 +1063,57 @@ export const UI_STYLE_TEXT = `
   min-width: 0;
 }
 
+.sp-list-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sp-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sp-list-item {
+  padding: 10px;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius-sm);
+  background: var(--sp-surface-2);
+}
+
+.sp-list-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.sp-list-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.sp-list-item-fields {
+  display: flex;
+  flex-direction: column;
+}
+
+.sp-field[data-field-key="search.customEngines"],
+.sp-field[data-field-key="search.customEngines"] .sp-list-item-fields > .sp-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sp-list-item-fields .sp-field {
+  padding: 6px 0;
+}
+
 .sp-file-box {
   display: flex;
   flex-direction: column;

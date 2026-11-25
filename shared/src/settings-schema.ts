@@ -4,7 +4,14 @@
  * 设置数据按点路径（如 `background.type`）映射到插件配置的嵌套结构；
  * 核心据此渲染表单并把字段值写回 `pluginSettings[id].data`。
  */
-import type { PluginConfig, SettingsField, SettingsFileValue } from './types';
+import { isUsableSearchTemplate } from './search';
+import type {
+  PluginConfig,
+  SettingsField,
+  SettingsFileValue,
+  SettingsListItem,
+  SettingsSelectOption,
+} from './types';
 
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -17,6 +24,51 @@ function pathSegments(key: string): string[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function createSettingsItemId(): string {
+  const source = globalThis.crypto;
+  if (source && typeof source.randomUUID === 'function') return source.randomUUID();
+  return `settings-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function createDefaultListItem(field: SettingsField): SettingsListItem {
+  const item: SettingsListItem = { id: createSettingsItemId() };
+  for (const child of field.fields ?? []) setSettingValue(item, child.key, defaultFieldValue(child));
+  return item;
+}
+
+function itemValue(item: SettingsListItem, key: string): unknown {
+  return getSettingValue(item, key);
+}
+
+/** 合并静态选项与当前设置数据中的动态选项。 */
+export function resolveSelectOptions(
+  field: SettingsField,
+  data: PluginConfig | undefined,
+): SettingsSelectOption[] {
+  const options: SettingsSelectOption[] = [];
+  const values = new Set<string>();
+  for (const option of field.options ?? []) {
+    if (!values.has(option.value)) {
+      values.add(option.value);
+      options.push({ ...option });
+    }
+  }
+  const source = field.optionsSource;
+  if (!source) return options;
+  const raw = getSettingValue(data, source.key);
+  if (!Array.isArray(raw)) return options;
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const value = itemValue(entry, source.valueKey);
+    const label = itemValue(entry, source.labelKey);
+    if (typeof value !== 'string' || !value || typeof label !== 'string' || !label) continue;
+    if (values.has(value)) continue;
+    values.add(value);
+    options.push({ value, label });
+  }
+  return options;
 }
 
 /** 读取点路径对应的值。 */
@@ -57,8 +109,9 @@ export function setSettingValue(target: PluginConfig, key: string, value: unknow
 /** 字段默认值：优先使用声明值，否则按类型给出空值。 */
 export function defaultFieldValue(
   field: SettingsField,
-): string | number | boolean | SettingsFileValue | SettingsFileValue[] | null {
+): string | number | boolean | SettingsFileValue | SettingsFileValue[] | SettingsListItem[] | null {
   if (field.type === 'file') return field.multiple ? [] : null;
+  if (field.type === 'list') return [];
   if (field.default !== undefined) return field.default;
   switch (field.type) {
     case 'boolean':
@@ -118,9 +171,17 @@ export function readFieldValue(
   | boolean
   | SettingsFileValue
   | SettingsFileValue[]
+  | SettingsListItem[]
   | null {
   if (field.type === 'file') return readFileFieldValue(data, field);
   const raw = getSettingValue(data, field.key);
+  if (field.type === 'list') {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(isRecord).map((entry) => ({
+      ...entry,
+      id: typeof entry.id === 'string' && entry.id ? entry.id : createSettingsItemId(),
+    }));
+  }
   switch (field.type) {
     case 'boolean':
       return typeof raw === 'boolean' ? raw : defaultFieldValue(field);
@@ -140,56 +201,113 @@ export function isHexColor(value: string): boolean {
 }
 
 export type FieldCoerceResult =
-  | { ok: true; value: string | number | boolean | SettingsFileValue | SettingsFileValue[] | null }
+  | {
+      ok: true;
+      value:
+        | string
+        | number
+        | boolean
+        | SettingsFileValue
+        | SettingsFileValue[]
+        | SettingsListItem[]
+        | null;
+    }
   | { ok: false; error: string };
 
-/** 把表单原始值按字段类型归一化并校验。 */
-export function coerceFieldValue(field: SettingsField, raw: unknown): FieldCoerceResult {
+function requiredValue(field: SettingsField, value: unknown): string | null {
+  if (!field.required) return null;
+  const missing = Array.isArray(value)
+    ? value.length === 0
+    : value === null || value === undefined || (typeof value === 'string' && value.trim() === '');
+  return missing ? `${field.label} 为必填项` : null;
+}
+
+/** 把值按字段契约归一化并校验；context 用于动态 select 的选项来源。 */
+export function coerceFieldValue(
+  field: SettingsField,
+  raw: unknown,
+  context?: PluginConfig,
+): FieldCoerceResult {
+  if (field.type === 'list') {
+    if (!Array.isArray(raw)) return { ok: false, error: `${field.label} 必须是列表` };
+    const items: SettingsListItem[] = [];
+    const ids = new Set<string>();
+    for (const [index, value] of raw.entries()) {
+      if (!isRecord(value)) return { ok: false, error: `${field.label}第 ${index + 1} 项必须是对象` };
+      let id = typeof value.id === 'string' && value.id.trim() ? value.id : createSettingsItemId();
+      if (ids.has(id)) id = createSettingsItemId();
+      ids.add(id);
+      const item: SettingsListItem = { ...value, id };
+      for (const child of field.fields ?? []) {
+        const result = coerceFieldValue(child, getSettingValue(item, child.key), context);
+        if (!result.ok) return { ok: false, error: `${field.label}第 ${index + 1} 项：${result.error}` };
+        setSettingValue(item, child.key, result.value);
+      }
+      items.push(item);
+    }
+    const requiredError = requiredValue(field, items);
+    return requiredError ? { ok: false, error: requiredError } : { ok: true, value: items };
+  }
+
   if (field.type === 'file') {
     if (field.multiple) {
-      if (raw === null || raw === undefined) return { ok: true, value: [] };
+      if (raw === null || raw === undefined) return field.required
+        ? { ok: false, error: `${field.label} 为必填项` }
+        : { ok: true, value: [] };
       if (!Array.isArray(raw)) return { ok: false, error: `${field.label} 必须是文件列表` };
       const files = raw.filter(isSettingsFileValue);
-      if (files.length !== raw.length) {
-        return { ok: false, error: `${field.label} 包含无效文件` };
-      }
-      return { ok: true, value: files };
+      if (files.length !== raw.length) return { ok: false, error: `${field.label} 包含无效文件` };
+      const requiredError = requiredValue(field, files);
+      return requiredError ? { ok: false, error: requiredError } : { ok: true, value: files };
     }
-    if (raw === null || raw === undefined) return { ok: true, value: null };
-    return isSettingsFileValue(raw)
-      ? { ok: true, value: raw }
-      : { ok: false, error: `${field.label} 必须是文件` };
+    if (raw === null || raw === undefined) {
+      return field.required ? { ok: false, error: `${field.label} 为必填项` } : { ok: true, value: null };
+    }
+    if (!isSettingsFileValue(raw)) return { ok: false, error: `${field.label} 必须是文件` };
+    return { ok: true, value: raw };
   }
+
+  let value: string | number | boolean;
   switch (field.type) {
     case 'boolean':
-      return typeof raw === 'boolean'
-        ? { ok: true, value: raw }
-        : { ok: false, error: `${field.label} 必须是布尔值` };
+      if (typeof raw !== 'boolean') return { ok: false, error: `${field.label} 必须是布尔值` };
+      value = raw;
+      break;
     case 'number':
     case 'range': {
-      const value = typeof raw === 'number' ? raw : Number(raw);
-      if (!Number.isFinite(value)) return { ok: false, error: `${field.label} 必须是数字` };
-      if (field.min !== undefined && value < field.min) {
-        return { ok: false, error: `${field.label} 不能小于 ${field.min}` };
-      }
-      if (field.max !== undefined && value > field.max) {
-        return { ok: false, error: `${field.label} 不能大于 ${field.max}` };
-      }
-      return { ok: true, value };
+      const numberValue = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(numberValue)) return { ok: false, error: `${field.label} 必须是数字` };
+      if (field.min !== undefined && numberValue < field.min) return { ok: false, error: `${field.label} 不能小于 ${field.min}` };
+      if (field.max !== undefined && numberValue > field.max) return { ok: false, error: `${field.label} 不能大于 ${field.max}` };
+      value = numberValue;
+      break;
     }
     case 'select': {
-      const value = typeof raw === 'string' ? raw : '';
-      const valid = (field.options ?? []).some((option) => option.value === value);
-      return valid
-        ? { ok: true, value }
-        : { ok: false, error: `${field.label} 的取值不在可选项内` };
+      value = typeof raw === 'string' ? raw : '';
+      const valid = resolveSelectOptions(field, context).some((option) => option.value === value);
+      if (!valid) return { ok: false, error: `${field.label} 的取值不在可选项内` };
+      break;
     }
-    default: {
-      const value = typeof raw === 'string' ? raw : String(raw ?? '');
+    default:
+      value = typeof raw === 'string' ? raw : String(raw ?? '');
       if (field.maxLength !== undefined && value.length > field.maxLength) {
         return { ok: false, error: `${field.label} 最多 ${field.maxLength} 个字符` };
       }
-      return { ok: true, value };
-    }
+      if (field.format === 'search-url-template') {
+        value = value.trim();
+        if (!isUsableSearchTemplate(value)) {
+          return { ok: false, error: `${field.label} 必须是包含 {q} 的有效 http(s) 地址` };
+        }
+      }
+      if (field.pattern) {
+        try {
+          if (!new RegExp(field.pattern).test(value)) return { ok: false, error: `${field.label} 格式不正确` };
+        } catch {
+          return { ok: false, error: `${field.label} 的校验规则无效` };
+        }
+      }
+      break;
   }
+  const requiredError = requiredValue(field, value);
+  return requiredError ? { ok: false, error: requiredError } : { ok: true, value };
 }

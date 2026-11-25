@@ -31,6 +31,7 @@ const SETTINGS_FIELD_TYPES: readonly SettingsFieldType[] = [
   'color',
   'range',
   'file',
+  'list',
 ];
 
 const ANCHORS: readonly WorkAreaAnchor[] = [
@@ -82,6 +83,7 @@ function validateSettingsField(
   errors: string[],
   seenKeys: Set<string>,
 ): SettingsField | null {
+  const startErrors = errors.length;
   if (!isPlainObject(raw)) {
     errors.push(`${path} 必须是对象`);
     return null;
@@ -104,6 +106,27 @@ function validateSettingsField(
       errors.push(`${path}.${textKey} 必须是字符串`);
     }
   }
+  if (raw.required !== undefined && typeof raw.required !== 'boolean') {
+    errors.push(`${path}.required 必须是布尔值`);
+  }
+  if (raw.format !== undefined) {
+    if (raw.format !== 'search-url-template') {
+      errors.push(`${path}.format 必须是 search-url-template`);
+    } else if (type !== 'text' && type !== 'textarea') {
+      errors.push(`${path}.format 只适用于 text/textarea`);
+    }
+  }
+  if (raw.pattern !== undefined) {
+    if (typeof raw.pattern !== 'string' || raw.pattern.length > 512) {
+      errors.push(`${path}.pattern 必须是不超过 512 字符的字符串`);
+    } else {
+      try {
+        new RegExp(raw.pattern);
+      } catch {
+        errors.push(`${path}.pattern 必须是合法正则表达式`);
+      }
+    }
+  }
   if (raw.maxLength !== undefined && (!isFiniteNumber(raw.maxLength) || raw.maxLength <= 0)) {
     errors.push(`${path}.maxLength 必须是正数`);
   }
@@ -116,46 +139,86 @@ function validateSettingsField(
         errors.push(`${path}.${numKey} 必须是数字`);
       }
     }
-    if (type === 'range') {
-      if (raw.min === undefined || raw.max === undefined) {
-        errors.push(`${path} 的 range 字段必须声明 min 与 max`);
-      }
+    if (type === 'range' && (raw.min === undefined || raw.max === undefined)) {
+      errors.push(`${path} 的 range 字段必须声明 min 与 max`);
     }
   }
+
   let options: SettingsField['options'];
   if (type === 'select') {
-    if (!Array.isArray(raw.options) || raw.options.length === 0) {
-      errors.push(`${path}.options 必填且不能为空`);
-    } else if (raw.options.length > 50) {
-      errors.push(`${path}.options 最多 50 项`);
-    } else {
-      options = [];
-      const seenValues = new Set<string>();
-      raw.options.forEach((option, index) => {
-        if (!isPlainObject(option)) {
-          errors.push(`${path}.options[${index}] 必须是对象`);
-          return;
-        }
-        const value = typeof option.value === 'string' ? option.value : '';
-        const optionLabel = typeof option.label === 'string' ? option.label.trim() : '';
-        if (!value || !optionLabel) {
-          errors.push(`${path}.options[${index}] 需要 value 与 label`);
-          return;
-        }
-        if (seenValues.has(value)) {
-          errors.push(`${path}.options[${index}].value 重复：${value}`);
-          return;
-        }
-        seenValues.add(value);
-        options!.push({ value, label: optionLabel });
-      });
+    const hasOptions = raw.options !== undefined;
+    const hasSource = raw.optionsSource !== undefined;
+    if (!hasOptions && !hasSource) errors.push(`${path}.options 或 optionsSource 至少声明一项`);
+    if (hasOptions) {
+      if (!Array.isArray(raw.options) || raw.options.length === 0) {
+        errors.push(`${path}.options 必填且不能为空`);
+      } else if (raw.options.length > 50) {
+        errors.push(`${path}.options 最多 50 项`);
+      } else {
+        options = [];
+        const seenValues = new Set<string>();
+        raw.options.forEach((option, index) => {
+          if (!isPlainObject(option)) {
+            errors.push(`${path}.options[${index}] 必须是对象`);
+            return;
+          }
+          const value = typeof option.value === 'string' ? option.value : '';
+          const optionLabel = typeof option.label === 'string' ? option.label.trim() : '';
+          if (!value || !optionLabel) {
+            errors.push(`${path}.options[${index}] 需要 value 与 label`);
+            return;
+          }
+          if (seenValues.has(value)) {
+            errors.push(`${path}.options[${index}].value 重复：${value}`);
+            return;
+          }
+          seenValues.add(value);
+          options!.push({ value, label: optionLabel });
+        });
+      }
     }
+    if (hasSource) {
+      const source = raw.optionsSource;
+      if (!isPlainObject(source)) {
+        errors.push(`${path}.optionsSource 必须是对象`);
+      } else {
+        for (const keyName of ['key', 'valueKey', 'labelKey'] as const) {
+          if (typeof source[keyName] !== 'string' || !SETTING_KEY_PATTERN.test(source[keyName].trim())) {
+            errors.push(`${path}.optionsSource.${keyName} 必须是合法字段路径`);
+          }
+        }
+      }
+    }
+  } else if (raw.options !== undefined || raw.optionsSource !== undefined) {
+    errors.push(`${path}.options/optionsSource 只适用于 select`);
   }
-  if (raw.default !== undefined && type !== 'file') {
-    const expected = type === 'boolean' ? 'boolean' : type === 'number' || type === 'range' ? 'number' : 'string';
-    if (typeof raw.default !== expected) {
-      errors.push(`${path}.default 类型必须是 ${expected}`);
+
+  let fields: SettingsField[] | undefined;
+  if (type === 'list') {
+    if (raw.fields !== undefined) {
+      if (!Array.isArray(raw.fields)) {
+        errors.push(`${path}.fields 必须是数组`);
+      } else if (raw.fields.length > 50) {
+        errors.push(`${path}.fields 最多 50 项`);
+      } else {
+        fields = [];
+        const nestedKeys = new Set<string>();
+        raw.fields.forEach((child, index) => {
+          const parsed = validateSettingsField(child, `${path}.fields[${index}]`, errors, nestedKeys);
+          if (parsed) fields!.push(parsed);
+        });
+      }
     }
+    if (raw.itemLabel !== undefined && (typeof raw.itemLabel !== 'string' || raw.itemLabel.trim().length > 64)) {
+      errors.push(`${path}.itemLabel 必须是不超过 64 字符的字符串`);
+    }
+  } else if (raw.fields !== undefined || raw.itemLabel !== undefined) {
+    errors.push(`${path}.fields/itemLabel 只适用于 list`);
+  }
+
+  if (raw.default !== undefined && type !== 'file' && type !== 'list') {
+    const expected = type === 'boolean' ? 'boolean' : type === 'number' || type === 'range' ? 'number' : 'string';
+    if (typeof raw.default !== expected) errors.push(`${path}.default 类型必须是 ${expected}`);
   }
   if (raw.multiple !== undefined && typeof raw.multiple !== 'boolean') {
     errors.push(`${path}.multiple 必须是布尔值`);
@@ -163,17 +226,29 @@ function validateSettingsField(
   if (raw.accept !== undefined && (typeof raw.accept !== 'string' || raw.accept.length > 256)) {
     errors.push(`${path}.accept 必须是不超过 256 字符的字符串`);
   }
-  if (errors.length > 0) return null;
+  if (errors.length > startErrors) return null;
   const field: SettingsField = { key, type: type as SettingsFieldType, label };
   if (typeof raw.description === 'string') field.description = raw.description;
   if (typeof raw.placeholder === 'string') field.placeholder = raw.placeholder;
   if (raw.default !== undefined) field.default = raw.default as string | number | boolean;
+  if (raw.required === true) field.required = true;
+  if (typeof raw.pattern === 'string') field.pattern = raw.pattern;
+  if (raw.format === 'search-url-template') field.format = raw.format;
   for (const numKey of ['min', 'max', 'step'] as const) {
     if (isFiniteNumber(raw[numKey])) field[numKey] = raw[numKey];
   }
   if (isFiniteNumber(raw.maxLength)) field.maxLength = raw.maxLength;
   if (isFiniteNumber(raw.rows)) field.rows = raw.rows;
   if (options) field.options = options;
+  if (type === 'select' && isPlainObject(raw.optionsSource)) {
+    field.optionsSource = {
+      key: String(raw.optionsSource.key).trim(),
+      valueKey: String(raw.optionsSource.valueKey).trim(),
+      labelKey: String(raw.optionsSource.labelKey).trim(),
+    };
+  }
+  if (fields) field.fields = fields;
+  if (typeof raw.itemLabel === 'string' && raw.itemLabel.trim()) field.itemLabel = raw.itemLabel.trim();
   if (raw.multiple === true) field.multiple = true;
   if (typeof raw.accept === 'string' && raw.accept.trim()) field.accept = raw.accept.trim();
   return field;

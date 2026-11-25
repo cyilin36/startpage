@@ -11,6 +11,7 @@ import { BASE_LAYER_PLUGIN_IDS, BUILTIN_PLUGINS, isBaseLayerPlugin } from './con
 import { normalizeManifest } from './manifest';
 import { normalizePluginInfo, normalizePluginOrigin } from './repository';
 import { createDefaultNav, isPlainObject, normalizeNavData } from './nav';
+import { migrateLegacySearchConfig } from './search';
 import {
   CONFIG_SCHEMA_VERSION,
   DATA_SETTINGS_PERMISSION,
@@ -245,6 +246,15 @@ export function normalizeSettingsData(
       continue;
     }
     if (!stored) settings.pluginSettings[plugin.id] = { enabled: true, data: {} };
+  }
+
+  // 迁移在读取设置时完成，不依赖搜索插件是否挂载或启用。
+  const searchEntry = settings.pluginSettings['builtin-search'];
+  if (searchEntry && isPlainObject(searchEntry.data.search)) {
+    searchEntry.data = {
+      ...searchEntry.data,
+      search: migrateLegacySearchConfig(searchEntry.data.search),
+    };
   }
 
   return settings;

@@ -83,12 +83,20 @@ export type SettingsFieldType =
   | 'select'
   | 'color'
   | 'range'
-  | 'file';
+  | 'file'
+  | 'list';
 
 /** 下拉选项。 */
 export interface SettingsSelectOption {
   value: string;
   label: string;
+}
+
+/** 从当前设置数据中的列表生成额外下拉选项。 */
+export interface SettingsOptionsSource {
+  key: string;
+  valueKey: string;
+  labelKey: string;
 }
 
 /**
@@ -106,6 +114,9 @@ export interface SettingsFileValue {
   dataUrl: string;
 }
 
+/** 列表字段的单项；字段契约不解释未声明的附加属性。 */
+export type SettingsListItem = Record<string, unknown>;
+
 /**
  * 单个设置字段声明。`key` 支持点路径（如 `background.type`），
  * 对应插件设置数据中的嵌套位置。
@@ -118,13 +129,25 @@ export interface SettingsField {
   placeholder?: string;
   /** 默认值，类型需与字段类型一致。 */
   default?: string | number | boolean;
+  /** 字符串字段是否必填。 */
+  required?: boolean;
+  /** 字符串字段的正则校验表达式。 */
+  pattern?: string;
+  /** 搜索模板须包含 {q}，且替换后为有效 http(s) 地址。 */
+  format?: 'search-url-template';
   min?: number;
   max?: number;
   step?: number;
   maxLength?: number;
   rows?: number;
-  /** `select` 类型的选项。 */
+  /** `select` 类型的静态选项。 */
   options?: SettingsSelectOption[];
+  /** `select` 类型从设置数据列表生成的额外选项。 */
+  optionsSource?: SettingsOptionsSource;
+  /** `list` 类型的单项字段；缺省时仍保留带 id 的对象。 */
+  fields?: SettingsField[];
+  /** `list` 类型添加按钮使用的项目名称。 */
+  itemLabel?: string;
   /** `file` 类型：是否允许选择多个文件；默认单选。 */
   multiple?: boolean;
   /** `file` 类型：文件选择器的 `accept` 提示，如 `image/*`。 */

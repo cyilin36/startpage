@@ -5,7 +5,7 @@
  * 全屏容器铺满但指针穿透，只有搜索卡片与下拉接收指针事件。
  */
 import type { PluginContext, PluginManifest, PluginModule } from '@shared';
-import { throttle } from '@shared';
+import { LIMITS, throttle } from '@shared';
 import {
   bindOverlayDismiss,
   createOverlay,
@@ -23,10 +23,10 @@ import {
   DEFAULT_PLACEHOLDER,
   DEFAULT_SEARCH_COLORS,
   buildSearchUrl,
-  isUsableSearchTemplate,
+  availableSearchEngines,
+  asRecord,
   normalizeSearchConfig,
-  searchEngineLabel,
-  SEARCH_ENGINES,
+  selectedSearchEngine,
 } from './model';
 import type { SearchConfig, SearchEngineId } from './model';
 
@@ -55,17 +55,9 @@ const manifest: PluginManifest = {
               { value: 'bing', label: '必应' },
               { value: 'baidu', label: '百度' },
               { value: 'duckduckgo', label: 'DuckDuckGo' },
-              { value: 'custom', label: '自定义模板' },
             ],
+            optionsSource: { key: 'search.customEngines', valueKey: 'id', labelKey: 'label' },
             default: 'google',
-          },
-          {
-            key: 'search.customTemplate',
-            type: 'text',
-            label: '自定义模板',
-            description: '需包含 {q} 占位符，仅支持 http(s)。',
-            placeholder: 'https://example.com/search?q={q}',
-            default: '',
           },
           {
             key: 'search.placeholder',
@@ -81,6 +73,28 @@ const manifest: PluginManifest = {
             default: true,
           },
         ],
+      },
+      {
+        id: 'custom-engines',
+        title: '自定义搜索引擎',
+        description: '可添加多个搜索引擎，保存后可在搜索栏左侧菜单中选择。',
+        fields: [{
+          key: 'search.customEngines',
+          type: 'list',
+          label: '搜索引擎列表',
+          itemLabel: '搜索引擎',
+          fields: [
+            { key: 'label', type: 'text', label: '名称', required: true, maxLength: 60, placeholder: '例如：维基百科' },
+            {
+              key: 'template', type: 'text', label: '搜索地址', required: true,
+              description: '仅支持 http(s) 地址，使用 {q} 代表搜索内容。',
+              placeholder: 'https://example.com/search?q={q}',
+              maxLength: LIMITS.urlLength,
+              format: 'search-url-template',
+            },
+            { key: 'icon', type: 'file', label: '图标', accept: 'image/*' },
+          ],
+        }],
       },
       {
         id: 'appearance',
@@ -160,7 +174,10 @@ const STYLES = `
 .search-engine:hover, .search-engine.is-active, .search-submit:hover { background: rgba(255, 255, 255, .1); }
 .search-engine:focus-visible, .search-submit:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .engine-icon, .search-submit .icon { display: grid; width: 22px; height: 22px; }
-.engine-icon svg, .search-submit svg { width: 100%; height: 100%; }
+.engine-icon svg, .engine-icon img, .search-submit svg { width: 100%; height: 100%; }
+.engine-icon img { object-fit: contain; }
+.engine-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-icon { flex: none; }
 .engine-menu {
   position: fixed;
   inset: auto;
@@ -205,30 +222,6 @@ const STYLES = `
   background: var(--sp-card-bg, rgba(30, 58, 138, 0.4));
   color: var(--sp-accent, #bfdbfe);
 }
-.engine-custom {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 8px 4px 2px;
-  border-top: 1px solid var(--sp-border, rgba(255, 255, 255, 0.08));
-}
-.field-label { font-size: 11px; color: var(--sp-fg-muted, rgba(148, 163, 184, 0.95)); }
-.field-input {
-  width: 100%;
-  padding: 7px 10px;
-  border: 1px solid var(--sp-border, rgba(255, 255, 255, 0.14));
-  border-radius: 9px;
-  outline: none;
-  background: var(--sp-card-bg, rgba(255, 255, 255, 0.06));
-  color: var(--sp-fg, #f1f5f9);
-  font: inherit;
-  font-size: 12px;
-}
-.field-input:focus {
-  border-color: var(--sp-accent, rgba(96, 165, 250, 0.7));
-  background: var(--sp-bg-elevated, rgba(255, 255, 255, 0.1));
-}
-.field-hint { font-size: 11px; line-height: 1.5; color: var(--sp-fg-muted, rgba(148, 163, 184, 0.75)); }
 .hidden { display: none !important; }
 [hidden] { display: none !important; }
 @media (max-width: 560px) {
@@ -245,7 +238,6 @@ interface SearchRefs {
   input: HTMLInputElement;
   engineButton: HTMLButtonElement;
   menu: HTMLDivElement;
-  templateInput: HTMLInputElement;
 }
 
 class SearchPlugin {
@@ -271,6 +263,7 @@ class SearchPlugin {
     this.config = normalizeSearchConfig(this.ctx.config.search);
     this.applyConfig();
     this.bindEvents();
+    this.migrateLegacyConfig();
     this.reportArea();
     this.ctx.onCleanup(() => this.destroy());
   }
@@ -280,6 +273,7 @@ class SearchPlugin {
     this.ctx = ctx;
     this.config = normalizeSearchConfig(ctx.config.search);
     this.applyConfig();
+    this.migrateLegacyConfig();
   }
 
   destroy(): void {
@@ -325,31 +319,10 @@ class SearchPlugin {
     menu.id = 'engine-menu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', '搜索引擎');
-    const options = el('div', 'engine-options');
-    for (const engine of SEARCH_ENGINES) {
-      const option = makeButton(engine.label, 'engine-option');
-      option.prepend(engineIcon(engine.id));
-      option.dataset.engine = engine.id;
-      option.setAttribute('role', 'menuitemradio');
-      option.setAttribute('aria-checked', 'false');
-      option.addEventListener('click', () => this.selectEngine(engine.id));
-      options.append(option);
-    }
-    const custom = el('label', 'engine-custom');
-    custom.append(el('span', 'field-label', '自定义模板'));
-    const templateInput = el('input', 'field-input engine-template');
-    templateInput.type = 'text';
-    templateInput.placeholder = 'https://example.com/search?q={q}';
-    templateInput.setAttribute('aria-label', '自定义搜索模板');
-    templateInput.addEventListener('change', () => this.applyCustomTemplate());
-    custom.append(templateInput);
-    custom.append(el('span', 'field-hint', '需包含 {q}，否则回退到 Google。'));
-    menu.append(options, custom);
-
     root.append(wrap, menu);
     this.container.append(root);
 
-    this.refs = { root, card, input, engineButton, menu, templateInput };
+    this.refs = { root, card, input, engineButton, menu };
 
     this.overlay = createOverlay(menu, {
       onToggle: (open) => {
@@ -411,17 +384,31 @@ class SearchPlugin {
     this.refs.card.style.setProperty('--search-border', this.config.borderColor);
     this.refs.card.style.setProperty('--search-background', this.config.backgroundColor);
     this.refs.input.placeholder = this.config.placeholder;
-    const label = `切换搜索引擎：${searchEngineLabel(this.config.engine)}`;
-    this.refs.engineButton.replaceChildren(engineIcon(this.config.engine));
+    const selected = selectedSearchEngine(this.config);
+    const label = `切换搜索引擎：${selected.label}`;
+    this.refs.engineButton.replaceChildren(engineIcon(selected.id, selected.icon));
     this.refs.engineButton.title = label;
     this.refs.engineButton.setAttribute('aria-label', label);
-    if (document.activeElement !== this.refs.templateInput) {
-      this.refs.templateInput.value = this.config.customTemplate;
-    }
-    for (const option of this.refs.menu.querySelectorAll<HTMLButtonElement>('.engine-option')) {
-      const active = option.dataset.engine === this.config.engine;
+    const focusedId = this.refs.menu.querySelector<HTMLButtonElement>(':focus')?.dataset.engine;
+    this.refs.menu.replaceChildren();
+    for (const engine of availableSearchEngines(this.config)) {
+      const option = makeButton('', 'engine-option', engine.label);
+      option.append(engineIcon(engine.id, engine.icon), el('span', 'engine-option-label', engine.label));
+      option.dataset.engine = engine.id;
+      option.setAttribute('role', 'menuitemradio');
+      const active = engine.id === this.config.engine;
       option.classList.toggle('is-active', active);
       option.setAttribute('aria-checked', String(active));
+      option.addEventListener('click', () => this.selectEngine(engine.id));
+      this.refs.menu.append(option);
+      if (focusedId === engine.id) option.focus();
+    }
+  }
+
+  private migrateLegacyConfig(): void {
+    const raw = asRecord(this.ctx.config.search);
+    if (!Array.isArray(raw.customEngines) && typeof raw.customTemplate === 'string') {
+      void this.saveConfig();
     }
   }
 
@@ -431,16 +418,6 @@ class SearchPlugin {
     this.overlay.hide();
     void this.saveConfig();
     this.refs.input.focus();
-  }
-
-  private applyCustomTemplate(): void {
-    const value = this.refs.templateInput.value.trim();
-    this.config = normalizeSearchConfig({ ...this.config, customTemplate: value });
-    this.applyConfig();
-    if (value && !isUsableSearchTemplate(value)) {
-      this.ctx.toast('自定义模板需包含 {q} 且为 http(s) 地址，否则回退到 Google', 'warn');
-    }
-    void this.saveConfig();
   }
 
   private async saveConfig(): Promise<void> {

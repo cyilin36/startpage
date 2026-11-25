@@ -8,9 +8,12 @@
 import {
   cloneSettingsData,
   coerceFieldValue,
+  createDefaultListItem,
   defaultFieldValue,
+  getSettingValue,
   readFieldValue,
   readFileFieldValue,
+  resolveSelectOptions,
   setSettingValue,
 } from '@shared';
 import type {
@@ -19,6 +22,7 @@ import type {
   PluginSettingsEntryView,
   SettingsField,
   SettingsFileValue,
+  SettingsListItem,
 } from '@shared';
 import { createColorPicker } from '../color-picker';
 import type { Panel, UiContext } from '../context';
@@ -29,6 +33,12 @@ interface FieldControl {
   field: SettingsField;
   read(): unknown;
   setDefault(): void;
+}
+
+interface FieldRenderContext {
+  getData(): PluginConfig;
+  registerDynamicSelect(refresh: () => void): void;
+  refreshDynamicSelects(): void;
 }
 
 function formatFileSize(size: number): string {
@@ -65,12 +75,17 @@ function badge(text: string, tone: 'warn' | 'muted' | 'info'): HTMLElement {
   return node;
 }
 
-function renderField(field: SettingsField, data: PluginConfig): FieldControl {
+function renderField(
+  field: SettingsField,
+  data: PluginConfig,
+  context: FieldRenderContext,
+  idPrefix = 'sp-field',
+): FieldControl {
   const wrapper = el('div', 'sp-field');
   wrapper.dataset.fieldKey = field.key;
 
   const label = el('label', 'sp-field-label', field.label);
-  const controlId = `sp-field-${field.key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+  const controlId = `${idPrefix}-${field.key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
   label.htmlFor = controlId;
   wrapper.appendChild(label);
   if (field.description) {
@@ -85,6 +100,73 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
   const current = readFieldValue(data, field);
 
   switch (field.type) {
+    case 'list': {
+      const box = el('div', 'sp-list-box');
+      const itemsNode = el('div', 'sp-list-items');
+      const add = el('button', 'sp-btn sp-btn-sm', `添加${field.itemLabel ?? '项目'}`);
+      add.type = 'button';
+      add.dataset.action = 'add-list-item';
+      const rows: Array<{
+        item: SettingsListItem;
+        controls: FieldControl[];
+        title: HTMLElement;
+      }> = [];
+      const updateTitles = (): void => {
+        rows.forEach((row, index) => {
+          row.title.textContent = `${field.itemLabel ?? '项目'} ${index + 1}`;
+        });
+      };
+      const appendItem = (item: SettingsListItem): void => {
+        const card = el('article', 'sp-list-item');
+        const head = el('div', 'sp-list-item-head');
+        const title = el('strong', 'sp-list-item-title');
+        const row = { item, controls: [] as FieldControl[], title };
+        const remove = el('button', 'sp-btn sp-btn-sm sp-btn-danger', '移除');
+        remove.type = 'button';
+        remove.dataset.action = 'remove-list-item';
+        remove.addEventListener('click', () => {
+          rows.splice(rows.indexOf(row), 1);
+          card.remove();
+          updateTitles();
+          context.refreshDynamicSelects();
+        });
+        head.append(title, remove);
+        card.appendChild(head);
+        const body = el('div', 'sp-list-item-fields');
+        for (const child of field.fields ?? []) {
+          const childControl = renderField(child, item, context, `${controlId}-${String(item.id)}`);
+          row.controls.push(childControl);
+          body.appendChild(childControl.node);
+        }
+        rows.push(row);
+        card.appendChild(body);
+        itemsNode.appendChild(card);
+        updateTitles();
+      };
+
+      add.addEventListener('click', () => {
+        appendItem(createDefaultListItem(field));
+        context.refreshDynamicSelects();
+      });
+      if (Array.isArray(current)) {
+        for (const item of current) appendItem({ ...item });
+      }
+      box.append(itemsNode, add);
+      control.appendChild(box);
+      read = () => rows.map(({ item, controls }) => {
+        const next: SettingsListItem = { ...item };
+        for (const childControl of controls) {
+          setSettingValue(next, childControl.field.key, childControl.read());
+        }
+        return next;
+      });
+      setDefault = () => {
+        rows.length = 0;
+        itemsNode.replaceChildren();
+        context.refreshDynamicSelects();
+      };
+      break;
+    }
     case 'boolean': {
       const switchLabel = el('label', 'sp-switch');
       const input = el('input', 'sp-switch-input');
@@ -108,17 +190,24 @@ function renderField(field: SettingsField, data: PluginConfig): FieldControl {
     case 'select': {
       const select = el('select', 'sp-select');
       select.id = controlId;
-      for (const option of field.options ?? []) {
-        const node = el('option', undefined, option.label);
-        node.value = option.value;
-        select.appendChild(node);
-      }
-      select.value = String(current);
-      if (select.value !== String(current)) select.value = field.options?.[0]?.value ?? '';
+      const refresh = (): void => {
+        const currentValue = select.value || String(current);
+        select.replaceChildren();
+        for (const option of resolveSelectOptions(field, context.getData())) {
+          const node = el('option', undefined, option.label);
+          node.value = option.value;
+          select.appendChild(node);
+        }
+        select.value = currentValue;
+        if (select.value !== currentValue) select.value = select.options[0]?.value ?? '';
+      };
+      refresh();
+      if (field.optionsSource) context.registerDynamicSelect(refresh);
       control.appendChild(select);
       read = () => select.value;
       setDefault = () => {
         select.value = String(defaultFieldValue(field));
+        if (select.value !== String(defaultFieldValue(field))) select.value = select.options[0]?.value ?? '';
       };
       break;
     }
@@ -470,7 +559,22 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     status.setAttribute('role', 'status');
 
     const controls: FieldControl[] = [];
+    const dynamicSelects: Array<() => void> = [];
+    const context: FieldRenderContext = {
+      getData: () => {
+        const draft = cloneSettingsData(entry.data);
+        for (const control of controls) setSettingValue(draft, control.field.key, control.read());
+        return draft;
+      },
+      registerDynamicSelect: (refresh) => dynamicSelects.push(refresh),
+      refreshDynamicSelects: () => {
+        for (const refresh of dynamicSelects) refresh();
+      },
+    };
     const form = el('div', 'sp-settings-sections');
+    form.addEventListener('input', () => context.refreshDynamicSelects());
+    form.addEventListener('change', () => context.refreshDynamicSelects());
+
     for (const section of entry.schema.sections) {
       const fieldset = el('fieldset', 'sp-settings-section');
       fieldset.dataset.sectionId = section.id;
@@ -480,7 +584,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       }
       const fields: SettingsField[] = section.fields;
       for (const field of fields) {
-        const control = renderField(field, entry.data);
+        const control = renderField(field, entry.data, context);
         controls.push(control);
         fieldset.appendChild(control.node);
       }
@@ -504,10 +608,14 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
         status.textContent = '文件读取中，请稍后保存';
         return;
       }
+      const rawData = cloneSettingsData(entry.data);
+      for (const control of controls) {
+        setSettingValue(rawData, control.field.key, control.read());
+      }
       const data = cloneSettingsData(entry.data);
       const errors: string[] = [];
       for (const control of controls) {
-        const coerced = coerceFieldValue(control.field, control.read());
+        const coerced = coerceFieldValue(control.field, getSettingValue(rawData, control.field.key), rawData);
         if (!coerced.ok) {
           errors.push(coerced.error);
           continue;
