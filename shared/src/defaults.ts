@@ -11,7 +11,12 @@ import { BASE_LAYER_PLUGIN_IDS, BUILTIN_PLUGINS, isBaseLayerPlugin } from './con
 import { normalizeManifest } from './manifest';
 import { normalizePluginInfo, normalizePluginOrigin } from './repository';
 import { createDefaultNav, isPlainObject, normalizeNavData } from './nav';
-import { CONFIG_SCHEMA_VERSION, NAV_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION } from './types';
+import {
+  CONFIG_SCHEMA_VERSION,
+  DATA_SETTINGS_PERMISSION,
+  NAV_SCHEMA_VERSION,
+  SETTINGS_SCHEMA_VERSION,
+} from './types';
 import type {
   PluginConfig,
   PluginEntry,
@@ -182,7 +187,6 @@ export function normalizeSettingsData(
   plugins: readonly PluginEntry[],
 ): SettingsData {
   const settings = createDefaultSettings();
-  const existingIds = new Set(plugins.map((plugin) => plugin.id));
 
   if (isPlainObject(rawSettings)) {
     if (typeof rawSettings.version === 'number') settings.version = rawSettings.version;
@@ -226,8 +230,21 @@ export function normalizeSettingsData(
   }
   settings.pluginOrder = ordered;
 
-  for (const id of existingIds) {
-    if (!settings.pluginSettings[id]) settings.pluginSettings[id] = { enabled: true, data: {} };
+  // 设置项只为「有设置」的插件建立：声明了设置契约、挂载 data.settings 权限，
+  // 或内置基础层插件（其契约在运行时清单中，服务端持久化时可能尚无 manifest）。
+  // 其余插件不生成空设置项，也不在设置页占位；已有数据始终保留。
+  for (const plugin of plugins) {
+    const stored = settings.pluginSettings[plugin.id];
+    const hasData = Boolean(stored) && Object.keys(stored.data).length > 0;
+    const declaresSettings =
+      isBaseLayerPlugin(plugin.id) ||
+      Boolean(plugin.manifest?.settings) ||
+      Boolean(plugin.manifest?.permissions?.includes(DATA_SETTINGS_PERMISSION));
+    if (!hasData && !declaresSettings) {
+      if (stored) delete settings.pluginSettings[plugin.id];
+      continue;
+    }
+    if (!stored) settings.pluginSettings[plugin.id] = { enabled: true, data: {} };
   }
 
   return settings;
