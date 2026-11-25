@@ -152,13 +152,13 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| PUT | `/api/nav` | `{ nav, reason? }` → 校验并持久化，写入前自动生成导航快照；返回 `{ ok, snapshotId }` |
+| PUT | `/api/nav` | `{ nav }` → 校验并持久化导航数据；成功返回 `{ ok: true }` |
 
-写权判定由前端核心完成，服务端只负责校验、持久化与快照，不介入顺序或冲突计算。
+写权判定由前端核心完成，服务端只负责校验与持久化，不介入顺序或冲突计算。
 
 ## 设置数据与分包导出
 
-设置数据（`data.settings`）与导航数据（`data.nav`）分别导出、分别导入，互不覆盖。导入和导出均不创建快照。
+设置数据（`data.settings`）与导航数据（`data.nav`）分别导出、分别导入，互不覆盖。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -174,13 +174,10 @@
 - `file` 类型字段的文件内容以 base64 `data:` URL 存在 `data` 中，随设置包导出与导入，不设体积配额。
 - 导入设置时，指向未安装插件的设置项会保留为孤立项，等待在设置页手动删除。
 
-## 快照与配置包
+## 配置包
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/snapshots?kind=nav\|config&limit=` | 快照元数据列表 |
-| GET | `/api/snapshots/:id` | `{ meta, payload }` 完整快照 |
-| POST | `/api/snapshots/:id/restore` | 回滚到该快照 → `ServerState` |
 | GET | `/api/config/export` | 生成旧版合并包 `GlobalConfigPackage`（兼容保留，建议改用分包导出） |
 | POST | `/api/config/import` | `{ mode: 'full' \| 'nav', package }` → `ImportResult` |
 | POST | `/api/config/reset` | 恢复默认主界面配置 → `ServerState` |
@@ -188,7 +185,6 @@
 导入语义：
 
 - `full`：整体替换插件列表、设置数据与导航数据；`nav`：只替换导航数据。
-- 合并包的导入和导出也不创建快照。
 - 包内插件在当前环境无法恢复时保留占位、标记缺失，不阻断其余部分。
 - 配置包保留插件的 `origin` 与 `info`；`full` 导入时 `git` 来源插件按记录重新拉取，失败则保留占位并给出警告。
 
@@ -206,7 +202,7 @@
 | --- | --- | --- |
 | `PORT` | `8787` | 监听端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATA_DIR` | `./data` | 数据目录（状态、快照、插件资源、图标缓存） |
+| `DATA_DIR` | `./data` | 数据目录（状态、插件资源、图标缓存） |
 | `STATIC_DIR` | `./dist/web` | 前端静态资源目录 |
 | `STARTPAGE_PASSWORD` | 空 | 访问密码；设置后强制鉴权 |
 | `STARTPAGE_AUTH` | 空 | 设为 `off` 关闭鉴权 |
@@ -218,7 +214,6 @@
 data/
   state.json          # ServerState
   auth.json           # 密码散列与会话密钥
-  snapshots/          # <kind>-<时间戳>-<随机>.json
   plugins/            # 插件资源：远程镜像与仓库入口 <hash>.js
   icons/              # 图标缓存 <hash>.<ext>
   plugin-storage/     # 插件私有数据 <插件 ID>.json（独立于 state.json 与设置数据）

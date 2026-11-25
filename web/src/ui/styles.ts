@@ -1544,61 +1544,6 @@ ${COLOR_PICKER_STYLES}
 
 /* ── 数据页 ─────────────────────────────────────────────────────────── */
 
-.sp-snapshot-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  flex-wrap: wrap;
-}
-
-.sp-snapshot-toolbar .sp-select {
-  width: auto;
-  min-width: 130px;
-}
-
-.sp-snapshot-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sp-snapshot-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--sp-border);
-  border-radius: var(--sp-radius-sm);
-  background: var(--sp-surface);
-}
-
-.sp-snapshot-main {
-  min-width: 0;
-}
-
-.sp-snapshot-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 13px;
-}
-
-.sp-snapshot-time {
-  color: var(--sp-text-muted);
-  font-size: 12px;
-}
-
-.sp-snapshot-meta {
-  margin-top: 4px;
-  color: var(--sp-text-muted);
-  font-family: var(--sp-font-mono);
-  font-size: 11px;
-  word-break: break-word;
-}
-
 .sp-result {
   margin-top: 12px;
   padding: 12px 14px;
@@ -1921,11 +1866,6 @@ ${COLOR_PICKER_STYLES}
 
   .sp-kv {
     grid-template-columns: 96px minmax(0, 1fr);
-  }
-
-  .sp-snapshot-row {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .sp-fab {

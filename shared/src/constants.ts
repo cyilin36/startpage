@@ -31,10 +31,6 @@ export const LIMITS = {
   repositoryBytes: 32 * 1024 * 1024,
   /** 单个图标代理响应上限（字节）。 */
   iconBytes: 512 * 1024,
-  /** 导航快照保留数量。 */
-  navSnapshots: 50,
-  /** 配置快照保留数量。 */
-  configSnapshots: 20,
 } as const;
 
 /** 内置插件描述：核心据此生成默认列表并按同源入口装载。 */

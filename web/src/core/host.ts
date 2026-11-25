@@ -2,7 +2,7 @@
  * 核心宿主：`StartpageHost` 的实现。
  *
  * 职责：
- * - 维护服务端状态（插件列表、私有配置、导航数据）与宿主状态快照；
+ * - 维护服务端状态（插件列表、私有配置、导航数据）与宿主状态；
  * - 计算标识冲突与 `data.nav` 写权；
  * - 编排插件运行时（装载 / 挂载 / 更新 / 卸载 / 降级）；
  * - 主题、安全模式、系统层设置入口、鉴权与恢复通道。
@@ -42,8 +42,6 @@ import type {
   RepositoryPreview,
   ServerState,
   SettingsPanelId,
-  SnapshotKind,
-  SnapshotMeta,
   StartpageApi,
   StartpageHost,
   SystemLayerHandle,
@@ -258,10 +256,10 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private notify(): void {
     // 保持设置页样式令牌的写权归属与最新状态一致；持有者变化会清除旧令牌。
     this.settingsStyle.syncHolder(this.currentConflicts().settingsStyleWriteLockHolder);
-    const snapshot = this.getState();
+    const state = this.getState();
     for (const listener of [...this.listeners]) {
       try {
-        listener(snapshot);
+        listener(state);
       } catch (error) {
         console.error('[startpage] 宿主状态监听器异常', error);
       }
@@ -972,16 +970,14 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       : cloneNavData(createDefaultNav());
   }
 
-  /** 系统层强制写入（恢复快照、导入等场景不受插件写权限制）。 */
-  async writeNav(nav: NavData, reason?: string): Promise<{ ok: boolean; error?: string }> {
+  /** 系统层写入不受插件写权限制。 */
+  async writeNav(nav: NavData): Promise<{ ok: boolean; error?: string }> {
     const validation = validateNavData(nav);
     if (!validation.ok) {
       return { ok: false, error: `导航数据非法：${validation.errors.join('；')}` };
     }
     try {
-      const response = await this.request(() =>
-        this.api.putNav(validation.value, reason ?? 'system'),
-      );
+      const response = await this.request(() => this.api.putNav(validation.value));
       if (!response.ok) {
         return { ok: false, error: response.error ?? '导航数据写入失败' };
       }
@@ -1002,9 +998,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         : { ok: false, reason: 'invalid-data', message: decision.message };
     }
     try {
-      const response = await this.request(() =>
-        this.api.putNav(decision.nav, `plugin:${pluginId}`),
-      );
+      const response = await this.request(() => this.api.putNav(decision.nav));
       if (!response.ok) {
         return {
           ok: false,
@@ -1013,7 +1007,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         };
       }
       this.commitNav(decision.nav);
-      return response.snapshotId ? { ok: true, snapshotId: response.snapshotId } : { ok: true };
+      return { ok: true };
     } catch (error) {
       return { ok: false, reason: 'network', message: errorMessage(error) };
     }
@@ -1088,25 +1082,6 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         this.updateAllScheduled = false;
         console.error('[startpage] 批量更新插件失败', error);
       });
-  }
-
-  // ---------------------------------------------------------------- 快照与配置包
-
-  async listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]> {
-    return this.request(() => this.api.listSnapshots(kind));
-  }
-
-  async restoreSnapshot(id: string): Promise<{ ok: boolean; error?: string }> {
-    try {
-      const state = await this.request(() => this.api.restoreSnapshot(id));
-      this.applyServerState(state);
-      if (this.started) await this.syncRuntimes();
-      await this.resumeIfFatal();
-      this.notify();
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) };
-    }
   }
 
   async exportConfig(): Promise<GlobalConfigPackage> {

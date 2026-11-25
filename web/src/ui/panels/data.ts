@@ -1,16 +1,10 @@
 /**
- * 数据面板：导出 / 导入 / 快照与回滚 / 恢复默认主界面。
+ * 数据面板：导出 / 导入 / 恢复默认主界面。
  */
-import { SNAPSHOT_KIND_LABEL, byteSize } from '@shared';
-import type {
-  HostState,
-  ImportResult,
-  ImportResultMode,
-  SnapshotKind,
-  SnapshotMeta,
-} from '@shared';
+import { byteSize } from '@shared';
+import type { HostState, ImportResult, ImportResultMode } from '@shared';
 import type { Panel, Tone, UiContext } from '../context';
-import { el, formatBytes, formatTime, messageOf, setBusy } from '../dom';
+import { el, formatBytes, messageOf, setBusy } from '../dom';
 
 let sequence = 0;
 
@@ -74,10 +68,6 @@ async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-function snapshotKindLabel(kind: SnapshotKind): string {
-  return SNAPSHOT_KIND_LABEL[kind] ?? kind;
 }
 
 function importModeLabel(mode: ImportResultMode): string {
@@ -172,41 +162,6 @@ export function createDataPanel(ctx: UiContext): Panel {
     importResultBox,
   );
 
-  // ── 快照 ─────────────────────────────────────────────────────────────
-  const snapshotSection = el('section', 'sp-section');
-  snapshotSection.append(
-    el('h4', 'sp-section-title', '快照'),
-    el('p', 'sp-section-desc', '回滚目标快照；回滚前会自动为当前状态创建快照。'),
-  );
-  const snapshotToolbar = el('div', 'sp-snapshot-toolbar');
-  const filterSelect = el('select', 'sp-select');
-  filterSelect.dataset.role = 'snapshot-filter';
-  filterSelect.setAttribute('aria-label', '快照类型');
-  const filterOptions: ReadonlyArray<{ value: string; label: string }> = [
-    { value: '', label: '全部类型' },
-    ...(Object.entries(SNAPSHOT_KIND_LABEL) as ReadonlyArray<[SnapshotKind, string]>).map(
-      ([value, label]) => ({ value, label }),
-    ),
-  ];
-  for (const option of filterOptions) {
-    const node = el('option', undefined, option.label);
-    node.value = option.value;
-    filterSelect.appendChild(node);
-  }
-  filterSelect.addEventListener('change', () => {
-    void loadSnapshots();
-  });
-  const refreshSnapshotsButton = el('button', 'sp-btn sp-btn-sm', '刷新快照');
-  refreshSnapshotsButton.type = 'button';
-  refreshSnapshotsButton.dataset.action = 'refresh-snapshots';
-  refreshSnapshotsButton.addEventListener('click', () => {
-    void loadSnapshots();
-  });
-  snapshotToolbar.append(filterSelect, refreshSnapshotsButton);
-  const snapshotList = el('div', 'sp-snapshot-list');
-  snapshotList.dataset.role = 'snapshot-list';
-  snapshotSection.append(snapshotToolbar, snapshotList);
-
   // ── 危险操作 ─────────────────────────────────────────────────────────
   const dangerSection = el('section', 'sp-section sp-danger-zone');
   const resetButton = el('button', 'sp-btn sp-btn-danger', '恢复默认主界面');
@@ -225,7 +180,7 @@ export function createDataPanel(ctx: UiContext): Panel {
     resetButton,
   );
 
-  element.append(head, status, backupSection, snapshotSection, dangerSection);
+  element.append(head, status, backupSection, dangerSection);
 
   // ── 行为 ─────────────────────────────────────────────────────────────
   async function runExport(kind: 'settings' | 'nav', button: HTMLButtonElement): Promise<void> {
@@ -327,82 +282,6 @@ export function createDataPanel(ctx: UiContext): Panel {
     }
   }
 
-  let snapshotToken = 0;
-
-  async function loadSnapshots(): Promise<void> {
-    const token = (snapshotToken += 1);
-    snapshotList.replaceChildren(el('p', 'sp-muted', '正在加载快照…'));
-    const kind = filterSelect.value;
-    try {
-      const items = await host.listSnapshots(kind ? (kind as SnapshotKind) : undefined);
-      if (token !== snapshotToken) return;
-      renderSnapshots(items);
-    } catch (error) {
-      if (token !== snapshotToken) return;
-      const node = el('p', 'sp-status sp-status-error', `加载快照失败：${messageOf(error)}`);
-      snapshotList.replaceChildren(node);
-    }
-  }
-
-  function renderSnapshots(items: SnapshotMeta[]): void {
-    snapshotList.replaceChildren();
-    if (items.length === 0) {
-      snapshotList.appendChild(
-        el('div', 'sp-empty', '暂无快照。'),
-      );
-      return;
-    }
-    for (const item of items) {
-      const row = el('div', 'sp-snapshot-row');
-      row.dataset.snapshotId = item.id;
-      const main = el('div', 'sp-snapshot-main');
-      const title = el('div', 'sp-snapshot-title');
-      title.append(
-        el('span', 'sp-badge sp-badge-info', snapshotKindLabel(item.kind)),
-        el('span', 'sp-snapshot-time', formatTime(item.createdAt)),
-      );
-      const metaText = `${item.id} · ${formatBytes(item.size)}${
-        item.reason ? ` · ${item.reason}` : ''
-      }`;
-      main.append(title, el('div', 'sp-snapshot-meta', metaText));
-      const restore = el('button', 'sp-btn sp-btn-sm', '回滚');
-      restore.type = 'button';
-      restore.dataset.action = 'restore';
-      restore.setAttribute('aria-label', `回滚快照 ${item.id}`);
-      restore.addEventListener('click', () => {
-        void restoreSnapshot(item);
-      });
-      row.append(main, restore);
-      snapshotList.appendChild(row);
-    }
-  }
-
-  async function restoreSnapshot(item: SnapshotMeta): Promise<void> {
-    const confirmed = await ctx.confirm({
-      title: '回滚快照',
-      message: `确认回滚到快照「${item.id}」（${snapshotKindLabel(item.kind)}，${formatTime(
-        item.createdAt,
-      )}）？回滚前会自动为当前状态创建快照。`,
-      confirmLabel: '回滚',
-      danger: true,
-    });
-    if (!confirmed) return;
-    setStatus('正在回滚快照…', 'info');
-    try {
-      const result = await host.restoreSnapshot(item.id);
-      if (!result.ok) {
-        setStatus(`回滚失败：${result.error ?? '未知错误'}`, 'error');
-        return;
-      }
-      setStatus('快照已回滚。', 'success');
-      ctx.toast('快照已回滚', 'success');
-      ctx.refresh();
-      await loadSnapshots();
-    } catch (error) {
-      setStatus(`回滚失败：${messageOf(error)}`, 'error');
-    }
-  }
-
   async function runReset(): Promise<void> {
     const confirmed = await ctx.confirm({
       title: '恢复默认主界面',
@@ -419,7 +298,6 @@ export function createDataPanel(ctx: UiContext): Panel {
       setStatus('已恢复默认主界面配置。', 'success');
       ctx.toast('已恢复默认主界面', 'success');
       ctx.refresh();
-      await loadSnapshots();
     } catch (error) {
       setStatus(`恢复默认失败：${messageOf(error)}`, 'error');
     } finally {
@@ -429,14 +307,8 @@ export function createDataPanel(ctx: UiContext): Panel {
 
   return {
     element,
-    activate(): void {
-      void loadSnapshots();
-    },
     refresh(_state: HostState): void {
-      // 数据面板内容由用户操作与 activate 驱动，宿主状态变化无需重绘。
-    },
-    destroy(): void {
-      snapshotToken += 1;
+      // 数据面板内容由用户操作驱动，宿主状态变化无需重绘。
     },
   };
 }

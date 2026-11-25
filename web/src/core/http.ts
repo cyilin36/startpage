@@ -25,8 +25,6 @@ import type {
   RepositoryPreviewResponse,
   ServerState,
   SettingsPackage,
-  SnapshotKind,
-  SnapshotMeta,
   StartpageApi,
 } from '@shared';
 
@@ -266,11 +264,8 @@ export class HttpStartpageApi implements StartpageApi {
     throw new ApiError('服务端返回的插件私有数据写入结果异常', 200);
   }
 
-  async putNav(nav: unknown, reason?: string): Promise<NavPutResponse> {
-    const payload = await this.jsonRequest<unknown>(API_ROUTES.nav, 'PUT', {
-      nav,
-      ...(reason ? { reason } : {}),
-    });
+  async putNav(nav: unknown): Promise<NavPutResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.nav, 'PUT', { nav });
     if (isRecord(payload) && typeof payload.ok === 'boolean') {
       return payload as unknown as NavPutResponse;
     }
@@ -307,22 +302,6 @@ export class HttpStartpageApi implements StartpageApi {
       return payload as unknown as RepositoryInstallResponse;
     }
     throw new ApiError('服务端返回的仓库安装格式异常', 200);
-  }
-
-  async listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]> {
-    const query = kind ? `?kind=${encodeURIComponent(kind)}` : '';
-    const payload = await this.request<unknown>(`${API_ROUTES.snapshots}${query}`);
-    if (Array.isArray(payload)) return payload as SnapshotMeta[];
-    if (isRecord(payload) && Array.isArray(payload.snapshots)) {
-      return payload.snapshots as SnapshotMeta[];
-    }
-    return [];
-  }
-
-  async restoreSnapshot(id: string): Promise<ServerState> {
-    return unwrapServerState(
-      await this.jsonRequest<unknown>(API_ROUTES.snapshotRestore(id), 'POST', {}),
-    );
   }
 
   async exportConfig(): Promise<GlobalConfigPackage> {

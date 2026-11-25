@@ -34,7 +34,7 @@ export type SettingsPermission = typeof DATA_SETTINGS_PERMISSION;
 /**
  * 插件存储权限挂载点。它不是区域标识，而是数据权限：
  * 挂载该权限的插件可以读写自身在服务端的私有持久数据。
- * 该数据独立于 `data.settings`，不进入核心设置数据、导出包与快照。
+ * 该数据独立于 `data.settings`，不进入核心设置数据与导出包。
  */
 export const PLUGIN_STORAGE_PERMISSION = 'data.storage';
 export type PluginStoragePermission = typeof PLUGIN_STORAGE_PERMISSION;
@@ -403,18 +403,6 @@ export interface ImportResult {
   error?: string;
 }
 
-/** 快照类型。 */
-export type SnapshotKind = 'nav' | 'config';
-
-export interface SnapshotMeta {
-  id: string;
-  kind: SnapshotKind;
-  createdAt: string;
-  /** 序列化后字节数。 */
-  size: number;
-  reason?: string;
-}
-
 /** 标识冲突。 */
 export interface IdentifierConflict {
   identifier: string;
@@ -488,7 +476,7 @@ export interface Rect {
 }
 
 export type NavWriteResult =
-  | { ok: true; snapshotId?: string }
+  | { ok: true }
   | {
       ok: false;
       reason: 'no-write-lock' | 'invalid-data' | 'network';

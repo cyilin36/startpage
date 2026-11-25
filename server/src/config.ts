@@ -41,7 +41,7 @@ export const DEFAULT_LOGIN_RATE_LIMIT: LoginRateLimitOptions = {
 
 /** 服务端全部可配置项。`createApp` / `startServer` 接受其部分字段覆盖环境变量。 */
 export interface AppOptions {
-  /** 数据目录：state.json、auth.json、snapshots/、plugins/、icons/。 */
+  /** 数据目录：state.json、auth.json、plugins/、icons/、plugin-storage/。 */
   dataDir: string;
   /** 前端静态资源目录。 */
   staticDir: string;

@@ -1,15 +1,14 @@
 /**
- * 持久层：数据目录布局、原子写入、快照轮转、镜像插件与图标缓存。
+ * 持久层：数据目录布局、原子写入、镜像插件与图标缓存。
  *
  * 布局（与 docs/api.md 一致）：
  *   data/state.json       当前 ServerState
  *   data/auth.json        密码散列与会话签名密钥
- *   data/snapshots/       <kind>-<时间戳>-<随机>.json
  *   data/plugins/         镜像的远程插件 <hash>.js
  *   data/icons/           图标缓存 <hash>.<ext>
  *   data/plugin-storage/  插件私有持久数据 <插件 ID>.json（独立于 state.json 与设置数据）
  */
-import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   LIMITS,
@@ -21,10 +20,8 @@ import type {
   PluginConfig,
   PluginStorageDocument,
   ServerState,
-  SnapshotKind,
-  SnapshotMeta,
 } from '@shared';
-import type { AuthFile, SnapshotFile } from './types';
+import type { AuthFile } from './types';
 import {
   ICON_CACHE_EXTENSIONS,
   cloneJson,
@@ -33,38 +30,9 @@ import {
   writeFileAtomic,
 } from './util';
 
-const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['nav', 'config'];
-const SNAPSHOT_FILE_PATTERN = /^(nav|config)-\d{8}T\d{9}Z-[a-f0-9]{8}\.json$/;
-const SNAPSHOT_ID_PATTERN = /^(nav|config)-\d{8}T\d{9}Z-[a-f0-9]{8}$/;
 const ICON_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PLUGIN_ASSET_FILE_PATTERN = /^([a-f0-9]{16,64})(?:\.js)?$/;
 const PLUGIN_STORAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-export function isSnapshotKind(value: unknown): value is SnapshotKind {
-  return typeof value === 'string' && (SNAPSHOT_KINDS as readonly string[]).includes(value);
-}
-
-export function isValidSnapshotId(value: string): boolean {
-  return SNAPSHOT_ID_PATTERN.test(value);
-}
-
-function createSnapshotId(kind: SnapshotKind, now: Date): string {
-  const stamp = now.toISOString().replace(/[-:.]/g, '');
-  return `${kind}-${stamp}-${randomHex(4)}`;
-}
-
-function isSnapshotMeta(value: unknown): value is SnapshotMeta {
-  if (!isPlainObject(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    isValidSnapshotId(value.id) &&
-    isSnapshotKind(value.kind) &&
-    typeof value.createdAt === 'string' &&
-    typeof value.size === 'number' &&
-    Number.isFinite(value.size) &&
-    (value.reason === undefined || typeof value.reason === 'string')
-  );
-}
 
 export interface PluginAssetRecord {
   hash: string;
@@ -81,7 +49,6 @@ export class DataStore {
   private authFile: AuthFile | null = null;
   private stateQueue: Promise<void> = Promise.resolve();
   private authQueue: Promise<void> = Promise.resolve();
-  private snapshotQueue: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string, version: string, now: () => number = Date.now) {
     this.dataDir = dataDir;
@@ -96,10 +63,6 @@ export class DataStore {
 
   get authPath(): string {
     return path.join(this.dataDir, 'auth.json');
-  }
-
-  get snapshotsDir(): string {
-    return path.join(this.dataDir, 'snapshots');
   }
 
   get pluginsDir(): string {
@@ -118,7 +81,6 @@ export class DataStore {
   async init(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true });
     await Promise.all([
-      mkdir(this.snapshotsDir, { recursive: true }),
       mkdir(this.pluginsDir, { recursive: true }),
       mkdir(this.iconsDir, { recursive: true }),
       mkdir(this.pluginStorageDir, { recursive: true }),
@@ -216,101 +178,7 @@ export class DataStore {
     });
   }
 
-  /** 写入快照并轮转；返回快照元数据。 */
-  async writeSnapshot(
-    kind: SnapshotKind,
-    payload: unknown,
-    reason?: string,
-  ): Promise<SnapshotMeta> {
-    return this.enqueueSnapshot(async () => {
-      const createdAt = new Date(this.now());
-      const id = createSnapshotId(kind, createdAt);
-      const payloadJson = JSON.stringify(payload);
-      const meta: SnapshotMeta = {
-        id,
-        kind,
-        createdAt: createdAt.toISOString(),
-        size: Buffer.byteLength(payloadJson),
-        ...(reason ? { reason } : {}),
-      };
-      await writeFileAtomic(
-        path.join(this.snapshotsDir, `${id}.json`),
-        JSON.stringify({ meta, payload }),
-      );
-      await this.pruneSnapshots(kind);
-      return meta;
-    });
-  }
-
-  /** 快照元数据列表，按创建时间倒序。 */
-  async listSnapshots(kind?: SnapshotKind, limit?: number): Promise<SnapshotMeta[]> {
-    let names: string[];
-    try {
-      names = await readdir(this.snapshotsDir);
-    } catch {
-      return [];
-    }
-    const filtered = names.filter(
-      (name) =>
-        SNAPSHOT_FILE_PATTERN.test(name) && (!kind || name.startsWith(`${kind}-`)),
-    );
-    const metas: SnapshotMeta[] = [];
-    for (const name of filtered) {
-      try {
-        const raw = JSON.parse(
-          await readFile(path.join(this.snapshotsDir, name), 'utf8'),
-        ) as unknown;
-        if (!isPlainObject(raw)) continue;
-        const candidate = raw.meta;
-        if (!isSnapshotMeta(candidate)) continue;
-        if (kind && candidate.kind !== kind) continue;
-        metas.push(candidate);
-      } catch {
-        // 损坏的快照文件跳过，不影响列表。
-      }
-    }
-    metas.sort(
-      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-    );
-    const effectiveLimit =
-      typeof limit === 'number' && limit > 0 ? Math.min(limit, 500) : metas.length;
-    return metas.slice(0, effectiveLimit);
-  }
-
-  /** 读取完整快照；不存在或格式非法时返回 null。 */
-  async readSnapshot(id: string): Promise<SnapshotFile | null> {
-    if (!isValidSnapshotId(id)) return null;
-    try {
-      const raw = JSON.parse(
-        await readFile(path.join(this.snapshotsDir, `${id}.json`), 'utf8'),
-      ) as unknown;
-      if (!isPlainObject(raw)) return null;
-      const { meta, payload } = raw;
-      if (!isSnapshotMeta(meta) || meta.id !== id) return null;
-      return { meta, payload };
-    } catch {
-      return null;
-    }
-  }
-
-  private async pruneSnapshots(kind: SnapshotKind): Promise<void> {
-    const limit = kind === 'nav' ? LIMITS.navSnapshots : LIMITS.configSnapshots;
-    let names: string[];
-    try {
-      names = await readdir(this.snapshotsDir);
-    } catch {
-      return;
-    }
-    const matching = names
-      .filter((name) => SNAPSHOT_FILE_PATTERN.test(name) && name.startsWith(`${kind}-`))
-      .sort();
-    if (matching.length <= limit) return;
-    for (const name of matching.slice(0, matching.length - limit)) {
-      await rm(path.join(this.snapshotsDir, name), { force: true });
-    }
-  }
-
-  /** 保存镜像插件，返回哈希与同源入口。 */
+    /** 保存镜像插件，返回哈希与同源入口。 */
   async savePluginAsset(bytes: Uint8Array): Promise<PluginAssetRecord> {
     const hash = sha256Hex(bytes).slice(0, 32);
     await writeFileAtomic(path.join(this.pluginsDir, `${hash}.js`), bytes);
@@ -412,15 +280,6 @@ export class DataStore {
   private enqueueAuth<T>(task: () => Promise<T>): Promise<T> {
     const result = this.authQueue.then(task);
     this.authQueue = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  }
-
-  private enqueueSnapshot<T>(task: () => Promise<T>): Promise<T> {
-    const result = this.snapshotQueue.then(task);
-    this.snapshotQueue = result.then(
       () => undefined,
       () => undefined,
     );

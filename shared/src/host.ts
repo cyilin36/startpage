@@ -17,8 +17,6 @@ import type {
   RepositoryInstallResult,
   SettingsPackage,
   SettingsPanelId,
-  SnapshotKind,
-  SnapshotMeta,
   ThemeName,
 } from './types';
 
@@ -65,11 +63,9 @@ export interface StartpageHost {
 
   /** 当前导航数据（只读快照）。 */
   getNav(): NavData;
-  /** 以写权持有者身份写入导航数据（系统层强制写入，用于恢复快照等场景）。 */
-  writeNav(nav: NavData, reason?: string): Promise<{ ok: boolean; error?: string }>;
+  /** 系统层写入导航数据，不受插件写权限制。 */
+  writeNav(nav: NavData): Promise<{ ok: boolean; error?: string }>;
 
-  listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]>;
-  restoreSnapshot(id: string): Promise<{ ok: boolean; error?: string }>;
   exportConfig(): Promise<GlobalConfigPackage>;
   importConfig(pkg: unknown, mode: ImportMode): Promise<ImportResult>;
   /** 导出设置数据（不含密码）。 */

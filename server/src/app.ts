@@ -36,7 +36,6 @@ import type {
   PluginEntry,
   PluginInfo,
   ServerState,
-  SnapshotKind,
 } from '@shared';
 import { AuthManager, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, buildClearSessionCookie, buildSessionCookie } from './auth';
 import {
@@ -59,7 +58,7 @@ import {
 import { proxyIcon } from './icons';
 import { isRemoteHttpSource, isSafeSameOriginEntry, mirrorPlugin } from './mirror';
 import { RepositoryManager } from './repository';
-import { DataStore, isSnapshotKind, isValidSnapshotId } from './store';
+import { DataStore } from './store';
 import { StaticHandler } from './static';
 import type { EmbeddedAssets } from './types';
 import { byteLength } from './util';
@@ -72,8 +71,6 @@ const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
 const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
 const PLUGIN_ITEM_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const SETTINGS_PLUGIN_ROUTE = /^\/api\/settings\/plugins\/([^/]+)$/;
-const SNAPSHOT_RESTORE_ROUTE = /^\/api\/snapshots\/([^/]+)\/restore$/;
-const SNAPSHOT_ITEM_ROUTE = /^\/api\/snapshots\/([^/]+)$/;
 
 interface AppDependencies {
   options: AppOptions;
@@ -131,12 +128,6 @@ function decodeRouteParam(raw: string): string {
 function requirePluginId(raw: string): string {
   const id = decodeRouteParam(raw);
   if (!PLUGIN_ID_PATTERN.test(id)) throw new HttpError(400, '插件 ID 非法');
-  return id;
-}
-
-function requireSnapshotId(raw: string): string {
-  const id = decodeRouteParam(raw);
-  if (!isValidSnapshotId(id)) throw new HttpError(404, '快照不存在');
   return id;
 }
 
@@ -783,91 +774,10 @@ async function routeRequest(
         `导航数据超过 ${Math.floor(LIMITS.navDataBytes / 1024)}KB 上限`,
       );
     }
-    const reason =
-      typeof body.reason === 'string' && body.reason.trim()
-        ? body.reason.trim().slice(0, 200)
-        : undefined;
-    const snapshot = await store.writeSnapshot(
-      'nav',
-      store.getState().nav,
-      reason ? `导航写入前（${reason}）` : '导航写入前自动快照',
-    );
     await store.updateState((draft) => {
       draft.nav = nav;
     });
-    sendJson(res, 200, { ok: true, snapshotId: snapshot.id });
-    return;
-  }
-
-  if (pathname === '/api/snapshots') {
-    if (method !== 'GET') methodNotAllowed(['GET']);
-    const kindRaw = url.searchParams.get('kind');
-    let kind: SnapshotKind | undefined;
-    if (kindRaw !== null && kindRaw !== '') {
-      if (!isSnapshotKind(kindRaw)) {
-        throw new HttpError(400, 'kind 必须是 nav 或 config');
-      }
-      kind = kindRaw;
-    }
-    const limitRaw = url.searchParams.get('limit');
-    let limit: number | undefined;
-    if (limitRaw !== null && limitRaw !== '') {
-      const parsed = Number(limitRaw);
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        throw new HttpError(400, 'limit 必须是正整数');
-      }
-      limit = parsed;
-    }
-    const snapshots = await store.listSnapshots(kind, limit);
-    sendJson(res, 200, { ok: true, snapshots });
-    return;
-  }
-
-  const snapshotRestoreMatch = SNAPSHOT_RESTORE_ROUTE.exec(pathname);
-  if (snapshotRestoreMatch) {
-    if (method !== 'POST') methodNotAllowed(['POST']);
-    const id = requireSnapshotId(snapshotRestoreMatch[1] ?? '');
-    const snapshot = await store.readSnapshot(id);
-    if (!snapshot) throw new HttpError(404, '快照不存在');
-    const current = store.getState();
-    const preRestorePayload =
-      snapshot.meta.kind === 'nav' ? current.nav : current;
-    await store.writeSnapshot(
-      snapshot.meta.kind,
-      preRestorePayload,
-      `回滚前自动快照（${id}）`,
-    );
-    let state: ServerState;
-    if (snapshot.meta.kind === 'nav') {
-      const check = validateNavData(snapshot.payload);
-      if (!check.ok) {
-        throw new HttpError(409, '快照中的导航数据无效', { details: check.errors });
-      }
-      state = await store.updateState((draft) => {
-        draft.nav = check.value;
-      });
-    } else {
-      if (!isPlainObject(snapshot.payload)) {
-        throw new HttpError(409, '快照内容不可用');
-      }
-      const normalized = normalizeServerState(snapshot.payload, options.version);
-      state = await store.updateState((draft) => {
-        draft.plugins = normalized.plugins;
-        draft.settings = normalized.settings;
-        draft.nav = normalized.nav;
-      });
-    }
-    sendJson(res, 200, { ok: true, state });
-    return;
-  }
-
-  const snapshotItemMatch = SNAPSHOT_ITEM_ROUTE.exec(pathname);
-  if (snapshotItemMatch) {
-    if (method !== 'GET') methodNotAllowed(['GET']);
-    const id = requireSnapshotId(snapshotItemMatch[1] ?? '');
-    const snapshot = await store.readSnapshot(id);
-    if (!snapshot) throw new HttpError(404, '快照不存在');
-    sendJson(res, 200, { ok: true, meta: snapshot.meta, payload: snapshot.payload });
+    sendJson(res, 200, { ok: true });
     return;
   }
 
@@ -939,7 +849,6 @@ async function routeRequest(
   if (pathname === '/api/config/reset') {
     if (method !== 'POST') methodNotAllowed(['POST']);
     const before = store.getState();
-    await store.writeSnapshot('config', before, '恢复默认配置前自动快照');
     const state = await store.updateState(() => createDefaultState(options.version));
     const retained = new Set(state.plugins.map((plugin) => plugin.id));
     await Promise.allSettled(

@@ -1,7 +1,6 @@
 /**
  * 服务端内部类型：不属于对外契约，只描述持久化文件结构与运行时适配接口。
  */
-import type { SnapshotKind, SnapshotMeta } from '@shared';
 
 /** scrypt 密码散列及其参数，参数随散列一起保存，便于未来调整强度。 */
 export interface StoredPassword {
@@ -29,12 +28,6 @@ export interface AuthFile {
   updatedAt: string;
 }
 
-/** 单个快照文件的完整内容。 */
-export interface SnapshotFile {
-  meta: SnapshotMeta;
-  payload: unknown;
-}
-
 /**
  * 单二进制（Node SEA）内嵌资源读取器。
  * 普通 Node 下 `isSea()` 返回 false，此时全部回退到文件系统。
@@ -44,5 +37,3 @@ export interface EmbeddedAssets {
   /** 读取内嵌资源；资源不存在时抛异常。 */
   getAsset(key: string): ArrayBuffer;
 }
-
-export type { SnapshotKind, SnapshotMeta };

@@ -21,8 +21,6 @@ import type {
   PluginManifest,
   ServerState,
   SettingsPackage,
-  SnapshotKind,
-  SnapshotMeta,
 } from './types';
 
 export class ApiError extends Error {
@@ -56,7 +54,7 @@ export interface StartpageApi {
   getPluginStorage(id: string): Promise<PluginStorageGetResponse>;
   /** 整体写入插件私有数据（`data.storage`），独立于 settings。 */
   putPluginStorage(id: string, data: PluginConfig): Promise<PluginStoragePutResponse>;
-  putNav(nav: unknown, reason?: string): Promise<NavPutResponse>;
+  putNav(nav: unknown): Promise<NavPutResponse>;
   mirrorPlugin(source: string): Promise<MirrorResponse>;
   /** 预览 git 仓库中的可安装插件；服务端缓存内容，安装时凭 token 取用。 */
   previewRepository(source: string): Promise<RepositoryPreviewResponse>;
@@ -65,8 +63,6 @@ export interface StartpageApi {
     token: string,
     plugins: string[],
   ): Promise<RepositoryInstallResponse>;
-  listSnapshots(kind?: SnapshotKind): Promise<SnapshotMeta[]>;
-  restoreSnapshot(id: string): Promise<ServerState>;
   exportConfig(): Promise<GlobalConfigPackage>;
   importConfig(pkg: GlobalConfigPackage, mode: ImportMode): Promise<ImportResult>;
   resetConfig(): Promise<ServerState>;

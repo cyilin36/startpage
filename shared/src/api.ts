@@ -18,8 +18,6 @@ import type {
   RepositoryCandidate,
   RepositoryMeta,
   ServerState,
-  SnapshotKind,
-  SnapshotMeta,
 } from './types';
 
 export const API_ROUTES = {
@@ -38,9 +36,6 @@ export const API_ROUTES = {
   pluginRepositoryInstall: '/api/plugins/repository/install',
   pluginAsset: (file: string) => `/api/plugins/assets/${encodeURIComponent(file)}`,
   nav: '/api/nav',
-  snapshots: '/api/snapshots',
-  snapshot: (id: string) => `/api/snapshots/${encodeURIComponent(id)}`,
-  snapshotRestore: (id: string) => `/api/snapshots/${encodeURIComponent(id)}/restore`,
   configExport: '/api/config/export',
   configImport: '/api/config/import',
   configReset: '/api/config/reset',
@@ -105,12 +100,10 @@ export interface PluginStoragePutResponse {
 
 export interface NavPutRequest {
   nav: unknown;
-  reason?: string;
 }
 
 export interface NavPutResponse {
   ok: boolean;
-  snapshotId?: string;
   error?: string;
   details?: string[];
 }
@@ -158,23 +151,6 @@ export interface RepositoryInstallResponse {
   plugins: RepositoryInstallPlugin[];
 }
 
-export interface SnapshotsResponse {
-  ok: true;
-  snapshots: SnapshotMeta[];
-}
-
-export interface SnapshotRestoreResponse {
-  ok: boolean;
-  state?: ServerState;
-  error?: string;
-}
-
-export interface SnapshotDetailResponse {
-  ok: true;
-  meta: SnapshotMeta;
-  payload: unknown;
-}
-
 export interface ImportRequest {
   mode: ImportMode;
   package: unknown;
@@ -196,14 +172,3 @@ export interface ErrorResponse {
   error: string;
   details?: string[];
 }
-
-export type SnapshotQuery = {
-  kind?: SnapshotKind;
-  limit?: number;
-};
-
-/** 服务端写入快照时使用的最大保留量，与 LIMITS 保持一致。 */
-export const SNAPSHOT_KIND_LABEL: Record<SnapshotKind, string> = {
-  nav: '导航数据',
-  config: '全局配置',
-};
