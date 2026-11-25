@@ -402,6 +402,44 @@ export const UI_STYLE_TEXT = `
   margin-bottom: 16px;
 }
 
+/* 插件列表显示方向：仅影响显示顺序，不改变层级。 */
+.sp-sort-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius-sm);
+  background: var(--sp-surface-2);
+}
+
+.sp-sort-btn {
+  padding: 5px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--sp-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sp-sort-btn + .sp-sort-btn {
+  border-left: 1px solid var(--sp-border);
+}
+
+.sp-sort-btn:hover {
+  color: var(--sp-text);
+}
+
+.sp-sort-btn.sp-sort-btn-active {
+  background: var(--sp-primary);
+  color: var(--sp-primary-contrast);
+}
+
+.sp-sort-btn:focus-visible {
+  outline: 2px solid var(--sp-primary);
+  outline-offset: -2px;
+}
+
 .sp-section {
   margin-top: 22px;
   padding-top: 18px;
@@ -1144,6 +1182,7 @@ ${COLOR_PICKER_STYLES}
 }
 
 .sp-plugin-row {
+  position: relative;
   display: grid;
   grid-template-columns: 20px 26px minmax(0, 1fr);
   gap: 10px;
@@ -1162,13 +1201,36 @@ ${COLOR_PICKER_STYLES}
   opacity: 0.5;
 }
 
-.sp-plugin-row.sp-drop-target {
-  border-color: var(--sp-primary);
-  box-shadow: inset 0 3px 0 -1px var(--sp-primary);
+/* 拖动插入位置指示：目标行上/下沿的细实线，替代整行高亮。 */
+.sp-plugin-row[data-drop='before']::before,
+.sp-plugin-row[data-drop='after']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--sp-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sp-primary) 22%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sp-plugin-row[data-drop='before']::before {
+  top: -5px;
+}
+
+.sp-plugin-row[data-drop='after']::after {
+  bottom: -5px;
 }
 
 .sp-plugin-row:focus-within {
   border-color: var(--sp-primary);
+}
+
+/* 拖动中的行不再显示焦点边框，避免与插入线混淆。 */
+.sp-plugin-row.sp-dragging:focus-within {
+  border-color: var(--sp-border);
 }
 
 .sp-drag-handle {

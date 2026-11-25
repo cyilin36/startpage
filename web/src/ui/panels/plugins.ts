@@ -69,7 +69,19 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     el('h3', 'sp-panel-title', '插件管理'),
     el('p', 'sp-panel-desc', '序号越大层级越高；可拖动或使用箭头调整叠放顺序。'),
   );
-  head.append(headText);
+  const sortToggle = el('div', 'sp-sort-toggle');
+  sortToggle.setAttribute('role', 'group');
+  sortToggle.setAttribute('aria-label', '列表排序方向');
+  const sortDescButton = el('button', 'sp-sort-btn', '倒序');
+  sortDescButton.type = 'button';
+  sortDescButton.dataset.action = 'sort-desc';
+  sortDescButton.title = '按序号倒序显示：列表顶部为最高层';
+  const sortAscButton = el('button', 'sp-sort-btn', '正序');
+  sortAscButton.type = 'button';
+  sortAscButton.dataset.action = 'sort-asc';
+  sortAscButton.title = '按序号正序显示：列表底部为最高层';
+  sortToggle.append(sortDescButton, sortAscButton);
+  head.append(headText, sortToggle);
 
   const status = el('div', 'sp-status');
   status.hidden = true;
@@ -135,15 +147,43 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   let builtinSignature = '';
   let activePreview: RepositoryPreview | null = null;
   const repoSelection = new Set<string>();
+  /** 列表显示方向：默认倒序，顶部为最高层；仅影响显示，不改变层级。 */
+  let sortDesc = true;
+
+  function sortedAscending(plugins: readonly PluginRuntimeView[]): PluginRuntimeView[] {
+    return [...plugins].sort((a, b) => a.order - b.order);
+  }
+
+  function displayPlugins(plugins: readonly PluginRuntimeView[]): PluginRuntimeView[] {
+    const ascending = sortedAscending(plugins);
+    return sortDesc ? ascending.reverse() : ascending;
+  }
 
   function currentOrder(): string[] {
-    return [...current.plugins].sort((a, b) => a.order - b.order).map((plugin) => plugin.id);
+    return displayPlugins(current.plugins).map((plugin) => plugin.id);
   }
+
+  function syncSortToggle(): void {
+    sortDescButton.classList.toggle('sp-sort-btn-active', sortDesc);
+    sortAscButton.classList.toggle('sp-sort-btn-active', !sortDesc);
+    sortDescButton.setAttribute('aria-pressed', String(sortDesc));
+    sortAscButton.setAttribute('aria-pressed', String(!sortDesc));
+  }
+
+  function setSortDirection(desc: boolean): void {
+    if (sortDesc === desc) return;
+    sortDesc = desc;
+    syncSortToggle();
+    ctx.refresh();
+  }
+
+  sortDescButton.addEventListener('click', () => setSortDirection(true));
+  sortAscButton.addEventListener('click', () => setSortDirection(false));
+  syncSortToggle();
 
   function clearDropTarget(): void {
     if (!dropTargetId) return;
     const row = rows.get(dropTargetId);
-    row?.root.classList.remove('sp-drop-target');
     row?.root.removeAttribute('data-drop');
     dropTargetId = null;
   }
@@ -154,7 +194,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     clearDropTarget();
   }
 
-  async function applyOrder(ids: string[], successMessage: string): Promise<void> {
+  async function applyOrder(displayIds: string[], successMessage: string): Promise<void> {
+    // 显示顺序可能为倒序，写入服务端的始终是序号递增的层级顺序。
+    const ids = sortDesc ? [...displayIds].reverse() : displayIds;
     setStatus('正在保存排序…', 'info');
     try {
       await host.setOrder(ids);
@@ -545,10 +587,11 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       void runToggle(rowState.plugin.id, toggle.checked);
     });
     moveUp.addEventListener('click', () => {
-      void runMove(rowState.plugin.id, -1);
+      // 倒序显示时，「上移」意味着层级升高（序号增大）。
+      void runMove(rowState.plugin.id, sortDesc ? 1 : -1);
     });
     moveDown.addEventListener('click', () => {
-      void runMove(rowState.plugin.id, 1);
+      void runMove(rowState.plugin.id, sortDesc ? -1 : 1);
     });
     update.addEventListener('click', () => {
       void runUpdate(rowState.plugin);
@@ -591,13 +634,11 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       const after = event.clientY > rect.top + rect.height / 2;
       if (dropTargetId && dropTargetId !== rowState.plugin.id) clearDropTarget();
       dropTargetId = rowState.plugin.id;
-      root.classList.add('sp-drop-target');
       root.setAttribute('data-drop', after ? 'after' : 'before');
     });
 
     root.addEventListener('dragleave', () => {
       if (dropTargetId !== rowState.plugin.id) return;
-      root.classList.remove('sp-drop-target');
       root.removeAttribute('data-drop');
       dropTargetId = null;
     });
@@ -627,7 +668,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.state.plugin = plugin;
     row.root.classList.toggle('sp-row-disabled', !plugin.enabled);
     row.root.dataset.state = plugin.state;
-    row.index.textContent = String(index + 1);
+    row.index.textContent = String(plugin.order + 1);
     row.name.textContent = plugin.name || plugin.id;
     row.name.title = plugin.description ?? plugin.name;
     row.id.textContent = plugin.id;
@@ -792,7 +833,8 @@ export function createPluginsPanel(ctx: UiContext): Panel {
 
   function refresh(state: HostState): void {
     current = state;
-    const plugins = [...state.plugins].sort((a, b) => a.order - b.order);
+    syncSortToggle();
+    const plugins = displayPlugins(state.plugins);
     const seen = new Set<string>();
     plugins.forEach((plugin, index) => {
       seen.add(plugin.id);
