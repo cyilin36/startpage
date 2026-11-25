@@ -46,6 +46,7 @@ export const SEARCH_ENGINES: readonly SearchEngineDefinition[] = [
   { id: 'custom', label: '自定义模板', template: '' },
 ];
 
+export const DEFAULT_PLACEHOLDER = '请输入搜索内容';
 export const DEFAULT_SEARCH_TEMPLATE = SEARCH_ENGINES[0].template;
 
 export interface SearchConfig {
@@ -61,7 +62,7 @@ export function createDefaultSearchConfig(): SearchConfig {
   return {
     engine: 'google',
     customTemplate: DEFAULT_SEARCH_TEMPLATE,
-    placeholder: '搜索，或按 / 聚焦…',
+    placeholder: DEFAULT_PLACEHOLDER,
     openInNewTab: true,
   };
 }

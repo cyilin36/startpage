@@ -18,7 +18,9 @@ import {
   svgIcon,
 } from '../../_shared/dom';
 import type { Overlay } from '../../_shared/dom';
+import { engineIcon } from './icons';
 import {
+  DEFAULT_PLACEHOLDER,
   buildSearchUrl,
   isUsableSearchTemplate,
   normalizeSearchConfig,
@@ -69,7 +71,7 @@ const manifest: PluginManifest = {
             type: 'text',
             label: '输入框提示',
             maxLength: 60,
-            default: '搜索，或按 / 聚焦…',
+            default: DEFAULT_PLACEHOLDER,
           },
           {
             key: 'search.openInNewTab',
@@ -107,94 +109,54 @@ const STYLES = `
 }
 .search-card {
   pointer-events: auto;
-  width: min(680px, 100%);
+  width: min(756px, 100%);
+  height: 46px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 8px 8px 18px;
-  border: 1px solid var(--sp-card-border, rgba(255, 255, 255, 0.16));
-  border-radius: var(--sp-radius, 18px);
-  background: var(--sp-card-bg, rgba(15, 23, 42, 0.42));
-  box-shadow: var(--sp-shadow, 0 18px 50px rgba(2, 6, 23, 0.35));
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, .68);
+  border-radius: 16px;
+  background: rgba(25, 23, 29, .46);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  transition: border-color .16s ease;
 }
-.search-card:focus-within {
-  border-color: var(--sp-accent, rgba(96, 165, 250, 0.65));
-  background: var(--sp-card-bg, rgba(15, 23, 42, 0.56));
-  box-shadow: var(--sp-shadow, 0 20px 60px rgba(2, 6, 23, 0.5));
-}
-.search-icon {
-  flex: 0 0 auto;
-  width: 21px;
-  height: 21px;
-  display: grid;
-  place-items: center;
-  color: var(--sp-fg-muted, rgba(226, 232, 240, 0.75));
-}
-.search-icon svg { width: 100%; height: 100%; }
+.search-card:focus-within { border-color: white; }
 .search-input {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
-  padding: 10px 2px;
+  padding: 0 4px;
   border: 0;
   outline: none;
   background: transparent;
-  color: var(--sp-fg, #f8fafc);
+  color: #fff;
   font: inherit;
-  font-size: clamp(15px, 1.6vw, 17px);
+  font-size: 16px;
 }
-.search-input::placeholder { color: var(--sp-fg-muted, rgba(203, 213, 225, 0.6)); }
-.search-engine {
-  pointer-events: auto;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  max-width: 128px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--sp-fg-muted, rgba(203, 213, 225, 0.8));
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.search-engine:hover,
-.search-engine.is-active {
-  background: var(--sp-border, rgba(255, 255, 255, 0.1));
-  color: var(--sp-fg, #f8fafc);
-}
-.engine-label {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.engine-chevron { width: 14px; height: 14px; display: grid; place-items: center; }
-.engine-chevron svg { width: 100%; height: 100%; }
-.search-submit {
-  flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
+.search-input::placeholder { color: rgba(245, 245, 245, .68); }
+.search-engine, .search-submit {
+  flex: none;
   display: grid;
   place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 0;
   border-radius: 12px;
-  background: var(--sp-accent, #60a5fa);
-  color: var(--sp-accent-fg, #0f172a);
+  background: transparent;
+  color: white;
   cursor: pointer;
-  transition: transform 0.15s ease, filter 0.15s ease;
 }
-.search-submit svg { width: 18px; height: 18px; }
-.search-submit:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.search-engine:hover, .search-engine.is-active, .search-submit:hover { background: rgba(255, 255, 255, .1); }
+.search-engine:focus-visible, .search-submit:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+.engine-icon, .search-submit .icon { display: grid; width: 22px; height: 22px; }
+.engine-icon svg, .search-submit svg { width: 100%; height: 100%; }
 .engine-menu {
   position: fixed;
   inset: auto;
   z-index: 30;
   pointer-events: auto;
+  overflow-y: auto;
   margin: 0;
   padding: 8px;
   width: min(248px, calc(100vw - 24px));
@@ -212,7 +174,7 @@ const STYLES = `
 .engine-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   width: 100%;
   padding: 8px 10px;
@@ -226,6 +188,9 @@ const STYLES = `
   cursor: pointer;
 }
 .engine-option:hover { background: var(--sp-border, rgba(255, 255, 255, 0.1)); }
+.engine-option .engine-icon { width: 18px; height: 18px; }
+.engine-option.is-active::after { content: '✓'; margin-left: auto; }
+.engine-option:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .engine-option.is-active {
   background: var(--sp-card-bg, rgba(30, 58, 138, 0.4));
   color: var(--sp-accent, #bfdbfe);
@@ -258,7 +223,6 @@ const STYLES = `
 [hidden] { display: none !important; }
 @media (max-width: 560px) {
   .search-wrap { top: clamp(96px, 20vh, 190px); padding: 0 12px; }
-  .search-engine { max-width: 96px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .search-submit, .search-card, .search-engine { transition: none; }
@@ -270,7 +234,6 @@ interface SearchRefs {
   card: HTMLFormElement;
   input: HTMLInputElement;
   engineButton: HTMLButtonElement;
-  engineLabel: HTMLSpanElement;
   menu: HTMLDivElement;
   templateInput: HTMLInputElement;
 }
@@ -336,26 +299,26 @@ class SearchPlugin {
     input.setAttribute('aria-label', '搜索');
 
     const engineButton = makeButton('', 'search-engine', '搜索引擎');
-    engineButton.setAttribute('aria-label', '搜索引擎');
-    engineButton.setAttribute('aria-haspopup', 'true');
+    engineButton.setAttribute('aria-haspopup', 'menu');
+    engineButton.setAttribute('aria-controls', 'engine-menu');
     engineButton.setAttribute('aria-expanded', 'false');
-    const engineLabel = el('span', 'engine-label', 'Google');
-    engineButton.append(engineLabel, svgIcon('chevron', 'engine-chevron'));
 
     const submit = makeButton('', 'search-submit', '搜索');
     submit.type = 'submit';
     submit.setAttribute('aria-label', '搜索');
-    submit.append(svgIcon('arrow'));
+    submit.append(svgIcon('search'));
 
-    card.append(svgIcon('search', 'search-icon'), input, engineButton, submit);
+    card.append(engineButton, input, submit);
     wrap.append(card);
 
     const menu = el('div', 'engine-menu');
+    menu.id = 'engine-menu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', '搜索引擎');
     const options = el('div', 'engine-options');
     for (const engine of SEARCH_ENGINES) {
       const option = makeButton(engine.label, 'engine-option');
+      option.prepend(engineIcon(engine.id));
       option.dataset.engine = engine.id;
       option.setAttribute('role', 'menuitemradio');
       option.setAttribute('aria-checked', 'false');
@@ -376,7 +339,7 @@ class SearchPlugin {
     root.append(wrap, menu);
     this.container.append(root);
 
-    this.refs = { root, card, input, engineButton, engineLabel, menu, templateInput };
+    this.refs = { root, card, input, engineButton, menu, templateInput };
 
     this.overlay = createOverlay(menu, {
       onToggle: (open) => {
@@ -395,11 +358,6 @@ class SearchPlugin {
     });
 
     input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        this.submitSearch();
-        return;
-      }
       if (event.key === 'Escape') input.value = '';
     });
 
@@ -410,6 +368,21 @@ class SearchPlugin {
       }
       this.positionMenu();
       this.overlay.show();
+      this.refs.menu.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+    });
+
+    this.refs.menu.addEventListener('keydown', (event) => {
+      const options = Array.from(this.refs.menu.querySelectorAll<HTMLButtonElement>('.engine-option'));
+      const index = options.indexOf(event.target as HTMLButtonElement);
+      if (index < 0) return;
+      const key = event.key;
+      const next = key === 'Home' ? 0 : key === 'End' ? options.length - 1
+        : key === 'ArrowDown' ? (index + 1) % options.length
+        : key === 'ArrowUp' ? (index + options.length - 1) % options.length : -1;
+      if (next !== -1) {
+        event.preventDefault();
+        options[next]?.focus();
+      }
     });
 
     this.dismissOverlay = bindOverlayDismiss(this.overlay, {
@@ -425,8 +398,10 @@ class SearchPlugin {
   private applyConfig(): void {
     if (!this.refs) return;
     this.refs.input.placeholder = this.config.placeholder;
-    this.refs.engineLabel.textContent = searchEngineLabel(this.config.engine);
-    this.refs.engineButton.title = `搜索引擎：${searchEngineLabel(this.config.engine)}`;
+    const label = `切换搜索引擎：${searchEngineLabel(this.config.engine)}`;
+    this.refs.engineButton.replaceChildren(engineIcon(this.config.engine));
+    this.refs.engineButton.title = label;
+    this.refs.engineButton.setAttribute('aria-label', label);
     if (document.activeElement !== this.refs.templateInput) {
       this.refs.templateInput.value = this.config.customTemplate;
     }
@@ -443,7 +418,6 @@ class SearchPlugin {
     this.overlay.hide();
     void this.saveConfig();
     this.refs.input.focus();
-    if (engine === 'custom') this.refs.templateInput.focus();
   }
 
   private applyCustomTemplate(): void {
@@ -478,24 +452,19 @@ class SearchPlugin {
   }
 
   private positionMenu(): void {
-    const rect = this.refs.engineButton.getBoundingClientRect();
+    const rect = this.refs.card.getBoundingClientRect();
     const viewportWidth = window.innerWidth || 1024;
     const viewportHeight = window.innerHeight || 768;
     const menuWidth = Math.min(248, viewportWidth - 24);
     const left = Math.min(
-      Math.max(rect.right - menuWidth, 12),
+      Math.max(rect.left, 12),
       Math.max(12, viewportWidth - menuWidth - 12),
     );
     this.refs.menu.style.width = `${menuWidth}px`;
     this.refs.menu.style.left = `${left}px`;
-    const spaceBelow = viewportHeight - rect.bottom;
-    if (spaceBelow < 300 && rect.top > spaceBelow) {
-      this.refs.menu.style.top = `${Math.max(12, rect.top - 8)}px`;
-      this.refs.menu.style.transform = 'translateY(-100%)';
-    } else {
-      this.refs.menu.style.top = `${Math.max(12, rect.bottom + 8)}px`;
-      this.refs.menu.style.transform = 'none';
-    }
+    const top = rect.bottom + 6;
+    this.refs.menu.style.top = `${top}px`;
+    this.refs.menu.style.maxHeight = `${Math.max(0, viewportHeight - top - 8)}px`;
   }
 
   private readonly onWindowResize = (): void => {
@@ -522,6 +491,7 @@ class SearchPlugin {
     if (event.key !== 'Escape') return;
     if (this.overlay.isOpen()) {
       this.overlay.hide();
+      this.refs.engineButton.focus();
       return;
     }
     if (eventPathIncludes(event, this.refs.input)) {
