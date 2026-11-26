@@ -92,10 +92,10 @@ export const UI_STYLE_TEXT = `
   --sp-settings-overlay: var(--sp-overlay);
   --sp-settings-backdrop-blur: blur(2px);
   --sp-settings-font: var(--sp-font);
-  --sp-settings-fab-bg: var(--sp-surface);
-  --sp-settings-fab-fg: var(--sp-fg);
-  --sp-settings-fab-size: 48px;
-  --sp-settings-fab-radius: 999px;
+  --sp-settings-fab-bg: #19171d75;
+  --sp-settings-fab-fg: #fff;
+  --sp-settings-fab-size: 38px;
+  --sp-settings-fab-radius: 10px;
   --sp-settings-tabs-bg: var(--sp-surface-2);
   --sp-settings-tabs-width: 176px;
   --sp-settings-dialog-width: min(960px, calc(100vw - 40px));
@@ -196,6 +196,8 @@ export const UI_STYLE_TEXT = `
   border: 1px solid var(--sp-settings-border);
   border-radius: var(--sp-settings-fab-radius);
   background: var(--sp-settings-fab-bg);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
   color: var(--sp-settings-fab-fg);
   box-shadow: 0 6px 20px rgba(16, 24, 40, 0.22);
   cursor: pointer;
@@ -204,7 +206,6 @@ export const UI_STYLE_TEXT = `
 }
 
 .sp-fab:hover {
-  background: var(--sp-surface-2);
   box-shadow: 0 8px 24px rgba(16, 24, 40, 0.28);
   transform: translateY(-1px);
 }
@@ -1997,8 +1998,8 @@ ${COLOR_PICKER_STYLES}
   .sp-fab {
     right: max(14px, env(safe-area-inset-right, 0px));
     top: max(14px, env(safe-area-inset-top, 0px));
-    width: 52px;
-    height: 52px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .sp-login-card {
