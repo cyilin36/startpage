@@ -306,9 +306,20 @@ export interface NavEnv {
   label: string;
 }
 
+/** 保留分组：即使旧数据没有保存该条目，未分组也始终存在。 */
+export const UNGROUPED_ID = 'ungrouped';
+export const UNGROUPED_NAME = '未分组';
+
+/** 导航分组；在数组中的位置即展示顺序。 */
+export interface NavGroup {
+  id: string;
+  name: string;
+}
+
 /** 导航站点。`icon` 为自由字符串，核心仅透传。 */
 export interface NavItem {
   id: string;
+  groupId?: string;
   name: string;
   icon: string;
   /** 可选卡片颜色（#RRGGBB 或 #RRGGBBAA）；未设置时跟随主题。 */
@@ -322,6 +333,7 @@ export interface NavData {
   version: number;
   activeEnv: string;
   envs: NavEnv[];
+  groups?: NavGroup[];
   items: NavItem[];
 }
 

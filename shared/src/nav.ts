@@ -1,6 +1,6 @@
 import { LIMITS } from './constants';
-import type { NavData, NavEnv, NavItem } from './types';
-import { NAV_SCHEMA_VERSION } from './types';
+import type { NavData, NavEnv, NavGroup, NavItem } from './types';
+import { NAV_SCHEMA_VERSION, UNGROUPED_ID, UNGROUPED_NAME } from './types';
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -112,7 +112,35 @@ export function normalizeNavIcon(raw: unknown): string {
   return navIconError(value) ? '' : value;
 }
 
-function normalizeItems(raw: unknown): NavItem[] {
+/** 共享解析规则：严格写入报告错误，导入则跳过损坏的分组。 */
+function parseGroups(raw: unknown, errors?: string[]): NavGroup[] {
+  const groups: NavGroup[] = [];
+  if (raw === undefined) return groups;
+  if (!Array.isArray(raw)) {
+    errors?.push('groups 必须是数组');
+    return groups;
+  }
+  const seen = new Set<string>();
+  for (const [index, entry] of raw.entries()) {
+    const id = isPlainObject(entry) && typeof entry.id === 'string' ? entry.id.trim() : '';
+    const name = isPlainObject(entry) && typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!id || id.length > 128 || seen.has(id)) {
+      errors?.push(`groups[${index}].id 必须是唯一的非空字符串，最多 128 个字符`);
+      continue;
+    }
+    if (id === UNGROUPED_ID) {
+      if (name !== UNGROUPED_NAME) errors?.push(`groups[${index}].name 必须是「${UNGROUPED_NAME}」`);
+    } else if (!name || name.length > LIMITS.nameLength) {
+      errors?.push(`groups[${index}].name 必须是非空字符串，最多 ${LIMITS.nameLength} 个字符`);
+      continue;
+    }
+    seen.add(id);
+    groups.push({ id, name: id === UNGROUPED_ID ? UNGROUPED_NAME : name });
+  }
+  return groups;
+}
+
+function normalizeItems(raw: unknown, groupIds: ReadonlySet<string>): NavItem[] {
   const source = Array.isArray(raw) ? raw : [];
   const seen = new Set<string>();
   const items: NavItem[] = [];
@@ -132,8 +160,10 @@ function normalizeItems(raw: unknown): NavItem[] {
       }
     }
     const cardColor = normalizeCardColor(entry.cardColor);
+    const groupId = typeof entry.groupId === 'string' ? entry.groupId.trim() : '';
     items.push({
       id,
+      ...(groupId !== UNGROUPED_ID && groupIds.has(groupId) ? { groupId } : {}),
       ...(cardColor ? { cardColor } : {}),
       name: trimTo(entry.name, LIMITS.nameLength) || '未命名站点',
       icon: normalizeNavIcon(entry.icon),
@@ -150,13 +180,15 @@ export function normalizeNavData(raw: unknown): NavData {
   if (!isPlainObject(raw)) return createDefaultNav();
   const envs = normalizeEnvs(raw.envs);
   const effectiveEnvs = envs.length > 0 ? envs : createDefaultNav().envs;
-  const items = normalizeItems(raw.items);
+  const groups = parseGroups(raw.groups);
+  const items = normalizeItems(raw.items, new Set(groups.map(group => group.id)));
   const activeEnv = trimTo(raw.activeEnv, 64).toLowerCase();
   const envIds = new Set(effectiveEnvs.map((env) => env.id));
   return {
     version: coerceVersion(raw.version),
     envs: effectiveEnvs,
     activeEnv: envIds.has(activeEnv) ? activeEnv : effectiveEnvs[0].id,
+    ...(groups.length ? { groups } : {}),
     items,
   };
 }
@@ -198,6 +230,8 @@ export function validateNavData(raw: unknown): NavValidationResult {
     if (activeEnv && !envIds.has(activeEnv)) errors.push('activeEnv 必须指向已有环境');
   }
 
+  const groupIds = new Set(parseGroups(raw.groups, errors).map(group => group.id));
+  groupIds.add(UNGROUPED_ID);
   if (!Array.isArray(raw.items)) {
     errors.push('items 必须是数组');
   } else {
@@ -218,6 +252,9 @@ export function validateNavData(raw: unknown): NavValidationResult {
       } else {
         const issue = navIconError(item.icon.trim());
         if (issue) errors.push(`items[${index}].icon：${issue}`);
+      }
+      if (item.groupId !== undefined && (typeof item.groupId !== 'string' || !groupIds.has(item.groupId.trim()))) {
+        errors.push(`items[${index}].groupId 必须指向已有分组`);
       }
       if (item.cardColor !== undefined && !normalizeCardColor(item.cardColor)) {
         errors.push(`items[${index}].cardColor 必须是 #RRGGBB 或 #RRGGBBAA 颜色`);

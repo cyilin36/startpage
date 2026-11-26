@@ -63,12 +63,18 @@ export interface ViewConfig {
   columns: number;
   /** 是否显示环境切换条。 */
   showEnvTabs: boolean;
+  groupTitleColor: string;
+  cardBackground: string;
+  siteTextColor: string;
 }
 
 export const COLUMN_OPTIONS: readonly number[] = [0, 2, 3, 4, 5, 6];
 
 export function createDefaultViewConfig(): ViewConfig {
-  return { showNames: true, iconSize: 44, columns: 0, showEnvTabs: true };
+  return {
+    showNames: true, iconSize: 44, columns: 0, showEnvTabs: true,
+    groupTitleColor: '#ffffff', cardBackground: '#19171d75', siteTextColor: '#ffffff',
+  };
 }
 
 export function normalizeViewConfig(raw: unknown): ViewConfig {
@@ -80,6 +86,9 @@ export function normalizeViewConfig(raw: unknown): ViewConfig {
     iconSize: Math.round(clamp(asNumber(source.iconSize, defaults.iconSize), 24, 72)),
     columns: COLUMN_OPTIONS.includes(columns) ? columns : defaults.columns,
     showEnvTabs: asBoolean(source.showEnvTabs, defaults.showEnvTabs),
+    groupTitleColor: normalizeCardColor(source.groupTitleColor) ?? defaults.groupTitleColor,
+    cardBackground: normalizeCardColor(source.cardBackground) ?? defaults.cardBackground,
+    siteTextColor: normalizeCardColor(source.siteTextColor) ?? defaults.siteTextColor,
   };
 }
 
@@ -88,7 +97,10 @@ export function viewCssVars(view: ViewConfig): Record<string, string> {
   const iconSize = Math.round(clamp(view.iconSize, 24, 72));
   return {
     '--icon-size': `${iconSize}px`,
-    '--tile-min': `${Math.round(clamp(iconSize * 2.2, 84, 132))}px`,
+    '--columns': String(view.columns),
+    '--group-title-color': view.groupTitleColor,
+    '--card-background': view.cardBackground,
+    '--site-text-color': view.siteTextColor,
   };
 }
 
@@ -230,6 +242,8 @@ export interface NavCardModel {
   name: string;
   icon: ResolvedIcon;
   cardColor?: string;
+  /** 始终显示保存的默认网址，不受环境切换或回退影响。 */
+  defaultUrl: string;
   /** 当前展示环境下可用的地址，空串表示不可点击。 */
   url: string;
   available: boolean;
@@ -247,6 +261,7 @@ export function buildNavCards(nav: NavData, displayEnv: NavMode): NavCardModel[]
       id: item.id,
       name: item.name,
       icon: resolveIcon(item.icon, item.name),
+      defaultUrl: item.urls.default ?? '',
       ...(item.cardColor ? { cardColor: item.cardColor } : {}),
       url,
       available: Boolean(url),

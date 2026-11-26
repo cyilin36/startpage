@@ -1,7 +1,7 @@
 import { isSafeHref, LIMITS } from '@shared';
 import { createColorPicker } from '../../_shared/color-picker';
 import { COLOR_PICKER_STYLES } from '../../_shared/color-picker-style';
-import { el, makeButton } from '../../_shared/dom';
+import { el, makeButton, svgIcon } from '../../_shared/dom';
 import { siteIconField } from './site-icon-field';
 
 export interface SiteDialogValues {
@@ -22,50 +22,7 @@ export interface SiteDialogOptions {
   onClose?(): void;
 }
 
-const STYLES = `
-.site-dialog {
-  position: fixed; inset: 0; margin: auto; box-sizing: border-box; pointer-events: auto;
-  width: min(420px, calc(100% - 28px)); max-width: 100%; padding: 0;
-  max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); overflow: auto;
-  overscroll-behavior: contain; border: 1px solid var(--sp-border, #c1c5ca);
-  border-radius: var(--sp-radius, 12px); color: var(--sp-fg, #21252b);
-  background: var(--sp-bg-elevated, white); box-shadow: 0 18px 64px #0004;
-  font: 14px/1.45 var(--sp-font, system-ui, sans-serif); text-align: start;
-}
-.site-dialog::backdrop { background: rgb(0 0 0 / 45%); }
-.site-dialog form { display: grid; gap: 12px; padding: 20px; margin: 0; }
-.site-dialog h2 { font-family: inherit; font-size: 18px; font-weight: 600; line-height: 1.4; margin: 0 0 2px; }
-.site-dialog-field { display: grid; gap: 5px; font-weight: 500; }
-.site-dialog-input, .site-dialog-button {
-  box-sizing: border-box; min-width: 0; min-height: 38px; padding: 6px 10px;
-  color: inherit; background: var(--sp-bg-elevated, white); border: 1px solid var(--sp-border, #bec2c6);
-  border-radius: 7px; font: inherit;
-}
-.site-dialog-input { width: 100%; font-weight: 400; }
-.site-dialog :is(.site-dialog-input,.site-dialog-button):focus-visible { outline: 2px solid var(--sp-accent, #347ac8); outline-offset: 2px; }
-.site-dialog-input[aria-invalid=true] { border-color: #ba3232; }
-.site-dialog-button { cursor: pointer; }
-.site-dialog-button:disabled { opacity: .55; cursor: default; }
-.site-dialog-colors, .site-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.site-icon-row { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:center; gap:8px; }
-.site-icon-preview { width:42px; height:42px; border:1px solid var(--sp-border,#bec2c6); border-radius:7px; overflow:hidden; }
-.site-icon-sample { width:100%; height:100%; display:grid; place-items:center; }
-.site-icon-sample img { width:100%; height:100%; display:block; object-fit:contain; }
-.site-icon-actions { display:flex; flex-wrap:wrap; gap:8px; }
-.site-icon-status { font-size:12px; font-weight:400; color:var(--sp-fg-muted,#646a73); }
-.site-dialog [hidden] { display:none !important; }
-.site-dialog-colors label { margin-inline-end: auto; }
-.site-dialog-actions { justify-content: flex-end; margin-top: 3px; }
-.site-dialog-delete { margin-inline-end: auto; color: var(--sp-danger, #b63838); }
-.site-dialog-save { color: var(--sp-accent-fg, white); background: var(--sp-accent, #286bb2); border-color: transparent; }
-.site-dialog-error { margin: 0; color: var(--sp-danger, #b63838); overflow-wrap: anywhere; }
-@media (max-width: 560px) {
-  .site-dialog form { padding: 16px; gap: 10px; }
-  .site-dialog-input { font-size: 16px; }
-  .site-dialog-button, .site-dialog-input { min-height: 44px; }
-  .site-dialog .sp-cp-chip { width: 44px; height: 44px; }
-}
-`;
+import { NAV_DIALOG_STYLES } from './nav-dialog-style';
 
 let serial = 0;
 
@@ -75,14 +32,21 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
   const prefix = `nav-site-${++serial}`;
   const initial = options.initial;
   const style = el('style');
-  style.textContent = STYLES + COLOR_PICKER_STYLES;
+  style.textContent = NAV_DIALOG_STYLES + COLOR_PICKER_STYLES;
   const dialog = el('dialog', 'site-dialog');
-  const form = el('form');
+  const form = el('form', 'site-form');
+  const header = el('header', 'site-dialog-header');
+  const body = el('div', 'site-dialog-body');
+  const addresses = el('div', 'site-dialog-addresses');
+  const close = makeButton('', 'site-tool site-close', '关闭');
+  close.setAttribute('aria-label', '关闭');
+  close.append(svgIcon('close'));
   form.noValidate = true;
   const title = el('h2', '', initial ? '编辑站点' : '添加站点');
   title.id = `${prefix}-title`;
   dialog.setAttribute('aria-labelledby', title.id);
-  form.append(title);
+  header.append(title, close);
+  form.append(header, body);
 
   function field(key: 'name' | 'defaultUrl' | 'lanUrl', label: string, type: 'url' | 'text', placeholder: string) {
     const row = el('label', 'site-dialog-field', label);
@@ -93,7 +57,7 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
     input.placeholder = placeholder;
     if (type === 'url') input.spellcheck = false;
     row.append(input);
-    form.append(row);
+    (type === 'url' ? addresses : body).append(row);
     return input;
   }
   const save = makeButton('保存', 'site-dialog-button site-dialog-save');
@@ -101,15 +65,21 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
   name.required = true;
   name.autofocus = true;
   const icon = siteIconField(`${prefix}-icon`, initial?.icon ?? '', name, blocked => { save.disabled = blocked; });
-  title.after(icon.node);
+  body.append(icon.node, addresses);
   const defaultUrl = field('defaultUrl', '默认地址', 'url', 'https://example.com');
   const lanUrl = field('lanUrl', '内网地址', 'url', 'http://192.168.1.1');
   const colors = el('div', 'site-dialog-colors');
   const colorLabel = el('label', '', '卡片背景色');
   colorLabel.htmlFor = `${prefix}-color`;
   const picker = createColorPicker(colorLabel.htmlFor, '卡片背景色', initial?.color.toLowerCase() ?? '');
-  const clear = makeButton('跟随主题', 'site-dialog-button');
-  const syncColor = () => { clear.disabled = !picker.read(); };
+  const colorValue = el('span', 'site-color-value');
+  const clear = makeButton('恢复默认', 'site-tool');
+  const syncColor = () => {
+    const value = picker.read();
+    colorValue.textContent = value ? value.toUpperCase() : '默认';
+    clear.hidden = !value;
+    colors.classList.toggle('is-default', !value);
+  };
   clear.addEventListener('click', () => {
     picker.setValue('');
     syncColor();
@@ -117,7 +87,7 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
   });
   picker.node.addEventListener('input', syncColor);
   syncColor();
-  colors.append(colorLabel, picker.node, clear);
+  colors.append(colorLabel, picker.node, colorValue, clear);
 
   const error = el('p', 'site-dialog-error');
   error.id = `${prefix}-error`;
@@ -185,7 +155,9 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
     actions.append(button);
   }
   actions.append(cancel, save);
-  form.append(colors, error, actions);
+  body.append(colors, error);
+  form.append(actions);
+  close.addEventListener('click', () => { if (!busy) finish(); });
   dialog.append(style, form);
   host.append(dialog);
   form.addEventListener('input', clearError);

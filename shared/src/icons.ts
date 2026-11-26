@@ -16,6 +16,7 @@ export type IconDescriptor =
 
 const PROTOCOL_PATTERN = /^([a-z0-9][a-z0-9+.-]*):(.+)$/i;
 
+const ICONIFY_API_HOSTS = new Set(['api.iconify.design', 'api.simplesvg.com', 'api.unisvg.com']);
 const ICONIFY_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_SCHEMES = new Set(['about', 'blob', 'data', 'file', 'ftp', 'http', 'https', 'javascript', 'mailto', 'tel', 'urn', 'ws', 'wss']);
 
@@ -125,6 +126,8 @@ export interface ResolvedIcon {
   src: string;
   /** 是否为远程图标（需要错误降级处理）。 */
   remote: boolean;
+  /** 标识 Iconify 图标，供导航按透明轮廓着色。 */
+  iconify?: true;
   text: string;
 }
 
@@ -135,8 +138,15 @@ export interface ResolvedIcon {
 export function resolveIcon(icon: string | undefined | null, name = ''): ResolvedIcon {
   const descriptor = parseIcon(icon);
   if (descriptor.kind === 'image') {
+    // 先识别来源，再包装为同源代理地址；上传图片和普通外链保留原色。
+    let iconify = false;
+    if (descriptor.remote) {
+      try { iconify = ICONIFY_API_HOSTS.has(new URL(descriptor.src).hostname); } catch { /* 非法图片地址仍由加载失败回退处理。 */ }
+      // lucide:name 既是 Iconify 集合名，也是通过 Lucide CDN 加载的内置简写。
+      if (/^lucide:[a-z0-9-]+$/i.test(icon?.trim() ?? '')) iconify = true;
+    }
     const src = descriptor.remote ? iconProxyUrl(descriptor.src) : descriptor.src;
-    return { kind: 'image', src, remote: descriptor.remote, text: siteFallbackText(name) };
+    return { kind: 'image', src, remote: descriptor.remote, ...(iconify ? { iconify: true } : {}), text: siteFallbackText(name) };
   }
   const text = descriptor.kind === 'text' ? descriptor.text : siteFallbackText(name);
   return { kind: 'text', src: '', remote: false, text };
