@@ -137,7 +137,8 @@ const STYLES = `
   height: 46px;
   display: flex;
   align-items: center;
-  padding: 0 4px;
+  overflow: hidden;
+  --button-highlight: color-mix(in srgb, currentColor 12%, transparent);
   border: 1px solid var(--search-border);
   border-radius: 16px;
   background-color: var(--search-background);
@@ -162,16 +163,21 @@ const STYLES = `
   flex: none;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  align-self: stretch;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: 15px;
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
-.search-engine:hover, .search-engine.is-active, .search-submit:hover { background: rgba(255, 255, 255, .1); }
+.search-engine { padding-left: 4px; }
+.search-submit { padding-right: 4px; }
+@media (hover: hover) {
+  .search-engine:hover, .search-submit:hover { background: var(--button-highlight); }
+}
+.search-engine[aria-expanded="true"], .search-engine:active, .search-submit:active { background: var(--button-highlight); }
 .search-engine:focus-visible, .search-submit:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .engine-icon, .search-submit .icon { display: grid; width: 22px; height: 22px; }
 .engine-icon svg, .engine-icon img, .search-submit svg { width: 100%; height: 100%; }
@@ -326,7 +332,6 @@ class SearchPlugin {
 
     this.overlay = createOverlay(menu, {
       onToggle: (open) => {
-        engineButton.classList.toggle('is-active', open);
         engineButton.setAttribute('aria-expanded', String(open));
       },
     });
