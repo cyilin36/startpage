@@ -311,6 +311,8 @@ export interface NavItem {
   id: string;
   name: string;
   icon: string;
+  /** 可选卡片颜色（#RRGGBB 或 #RRGGBBAA）；未设置时跟随主题。 */
+  cardColor?: string;
   /** 环境 ID -> 网址。 */
   urls: Record<string, string>;
 }

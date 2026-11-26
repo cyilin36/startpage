@@ -34,10 +34,10 @@ function coerceVersion(value: unknown): number {
 export function createDefaultNav(): NavData {
   return {
     version: NAV_SCHEMA_VERSION,
-    activeEnv: 'lan',
+    activeEnv: 'default',
     envs: [
+      { id: 'default', label: '默认' },
       { id: 'lan', label: '内网' },
-      { id: 'wan', label: '外网' },
     ],
     items: [],
   };
@@ -56,6 +56,60 @@ function normalizeEnvs(raw: unknown): NavEnv[] {
     envs.push({ id, label });
   }
   return envs;
+}
+
+/** 仅允许选色器输出的 HEX / HEXA 值，避免将任意 CSS 写入卡片。 */
+export function normalizeCardColor(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const color = raw.trim();
+  return /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(color) ? color.toLowerCase() : undefined;
+}
+
+const inlineIconHeader = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,/i;
+
+// 共享校验不依赖 DOM；识别文件格式，实际像素解码由浏览器上传流程完成。
+function hasImageHeader(header: string, payload: string): boolean {
+  const mime = header.toLowerCase().slice(5, -8);
+  const bytes = atob(payload.slice(0, 32));
+  switch (mime) {
+    case 'image/png': return bytes.startsWith('\x89PNG\r\n\x1a\n') && bytes.slice(12, 16) === 'IHDR';
+    case 'image/jpeg': return bytes.startsWith('\xff\xd8\xff');
+    case 'image/gif': return bytes.startsWith('GIF87a') || bytes.startsWith('GIF89a');
+    case 'image/webp': return bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP';
+    case 'image/svg+xml': {
+      const binary = atob(payload);
+      const encoding = binary.startsWith('\xff\xfe') || binary.startsWith('<\0') ? 'utf-16le'
+        : binary.startsWith('\xfe\xff') || binary.startsWith('\0<') ? 'utf-16be' : 'utf-8';
+      const xml = new TextDecoder(encoding).decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
+      // 跳过 XML 声明、注释及 DOCTYPE 后，文档元素必须是 SVG。
+      return /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b[^>\[]*(?:\[[\s\S]*?\]\s*)?>)\s*)*<svg(?=[\s/>])/.test(xml);
+    }
+    default: return false;
+  }
+}
+
+export function navIconLengthLimit(value: string): number {
+  const header = inlineIconHeader.exec(value);
+  return header ? header[0].length + 4 * Math.ceil(LIMITS.navIconFileBytes / 3) : LIMITS.iconLength;
+}
+
+export function navIconError(value: string): string | undefined {
+  const header = inlineIconHeader.exec(value);
+  if (!header) return value.length > LIMITS.iconLength ? `图标名称或地址最多 ${LIMITS.iconLength} 个字符` : undefined;
+  const sizeError = `图标文件不能超过 ${LIMITS.navIconFileBytes / 1024} KiB`;
+  if (value.length > navIconLengthLimit(value)) return sizeError;
+  const payload = value.slice(header[0].length);
+  if (!payload || payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return '图标图片编码无效';
+  const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  if (payload.length / 4 * 3 - padding > LIMITS.navIconFileBytes) return sizeError;
+  return hasImageHeader(header[0], payload) ? undefined : '图标内容与图片格式不符';
+}
+
+/** 图片不能按字符串截断，否则导入的内容无法解码。 */
+export function normalizeNavIcon(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  return navIconError(value) ? '' : value;
 }
 
 function normalizeItems(raw: unknown): NavItem[] {
@@ -77,10 +131,12 @@ function normalizeItems(raw: unknown): NavItem[] {
         urls[envId] = url;
       }
     }
+    const cardColor = normalizeCardColor(entry.cardColor);
     items.push({
       id,
+      ...(cardColor ? { cardColor } : {}),
       name: trimTo(entry.name, LIMITS.nameLength) || '未命名站点',
-      icon: trimTo(entry.icon, LIMITS.iconLength),
+      icon: normalizeNavIcon(entry.icon),
       urls,
     });
   }
@@ -157,7 +213,15 @@ export function validateNavData(raw: unknown): NavValidationResult {
       if (typeof item.name !== 'string' || !item.name.trim()) {
         errors.push(`items[${index}].name 不能为空`);
       }
-      if (typeof item.icon !== 'string') errors.push(`items[${index}].icon 必须是字符串`);
+      if (typeof item.icon !== 'string') {
+        errors.push(`items[${index}].icon 必须是字符串`);
+      } else {
+        const issue = navIconError(item.icon.trim());
+        if (issue) errors.push(`items[${index}].icon：${issue}`);
+      }
+      if (item.cardColor !== undefined && !normalizeCardColor(item.cardColor)) {
+        errors.push(`items[${index}].cardColor 必须是 #RRGGBB 或 #RRGGBBAA 颜色`);
+      }
       if (!isPlainObject(item.urls)) {
         errors.push(`items[${index}].urls 必须是对象`);
       } else {

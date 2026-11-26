@@ -5,6 +5,7 @@
  * `startServer(options)` 读取环境变量并直接监听。
  */
 import http from 'node:http';
+import { isDeepStrictEqual } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   APP_NAME,
@@ -775,6 +776,9 @@ async function routeRequest(
       );
     }
     await store.updateState((draft) => {
+      if ('baseNav' in body && !isDeepStrictEqual(body.baseNav, draft.nav)) {
+        throw new HttpError(409, '导航数据已被其他操作修改，请重新保存');
+      }
       draft.nav = nav;
     });
     sendJson(res, 200, { ok: true });

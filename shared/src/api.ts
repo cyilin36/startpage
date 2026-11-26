@@ -100,6 +100,8 @@ export interface PluginStoragePutResponse {
 
 export interface NavPutRequest {
   nav: unknown;
+  /** 写入所依据的快照；与当前导航不一致时拒绝覆盖。 */
+  baseNav?: unknown;
 }
 
 export interface NavPutResponse {

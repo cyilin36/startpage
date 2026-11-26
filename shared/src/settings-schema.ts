@@ -190,6 +190,12 @@ export function readFieldValue(
       const value = typeof raw === 'number' ? raw : Number(raw);
       return Number.isFinite(value) ? value : defaultFieldValue(field);
     }
+    case 'select':
+      // 旧版导航将列数保存为数字；仅在存在对应选项时按字符串回显。
+      if (typeof raw === 'number' && resolveSelectOptions(field, data ?? {}).some((option) => option.value === String(raw))) {
+        return String(raw);
+      }
+      return typeof raw === 'string' ? raw : defaultFieldValue(field);
     default:
       return typeof raw === 'string' ? raw : defaultFieldValue(field);
   }

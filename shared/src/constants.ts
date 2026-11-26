@@ -15,7 +15,9 @@ export const SESSION_COOKIE = 'sp_session';
 export const LIMITS = {
   /** 导航数据序列化后上限（字节）。 */
   navDataBytes: 1024 * 1024,
-  /** 图标字符串长度上限。 */
+  /** 单个内嵌站点图标文件上限（编码前字节数）。 */
+  navIconFileBytes: 128 * 1024,
+  /** 非上传图标的字符串长度上限。 */
   iconLength: 4096,
   /** 站点名称长度上限。 */
   nameLength: 128,

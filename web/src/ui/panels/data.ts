@@ -155,7 +155,7 @@ export function createDataPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-section-desc',
-      '设置与导航分别导入，互不覆盖。设置包不含密码。',
+      '导航包包含站点和上传的图标。设置包独立导入，不含密码。',
     ),
     createBackupRow('设置数据', 'settings'),
     createBackupRow('导航数据', 'nav'),

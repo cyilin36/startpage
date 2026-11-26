@@ -81,6 +81,16 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
   root.append(fab, toastsContainer);
   (document.body ?? document.documentElement).appendChild(root);
 
+  // 仅公开实际占用的宽度，设置页样式令牌仍限定在系统层内。
+  const occupiedWidth = '--sp-system-fab-width';
+  const reportFabWidth = () => {
+    const width = fab.offsetWidth;
+    if (width) document.documentElement.style.setProperty(occupiedWidth, `${width}px`);
+  };
+  const fabObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(reportFabWidth) : null;
+  fabObserver?.observe(fab);
+  reportFabWidth();
+
   let overlay: HTMLElement | null = null;
   let dialog: HTMLElement | null = null;
   let tabs: HTMLElement | null = null;
@@ -324,6 +334,8 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
     panels.clear();
     confirm?.destroy();
     toasts.destroy();
+    fabObserver?.disconnect();
+    document.documentElement.style.removeProperty(occupiedWidth);
     root.remove();
     if (isOpen) {
       isOpen = false;

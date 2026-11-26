@@ -970,6 +970,20 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       : cloneNavData(createDefaultNav());
   }
 
+  private async persistNav(next: NavData) {
+    const base = this.getNav();
+    try {
+      return await this.request(() => this.api.putNav(next, base));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const state = await this.request(() => this.api.getState());
+        this.commitNav(state.nav);
+        return { ok: false, error: '导航数据已更新，请核对后重新保存' };
+      }
+      throw error;
+    }
+  }
+
   /** 系统层写入不受插件写权限制。 */
   async writeNav(nav: NavData): Promise<{ ok: boolean; error?: string }> {
     const validation = validateNavData(nav);
@@ -977,7 +991,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       return { ok: false, error: `导航数据非法：${validation.errors.join('；')}` };
     }
     try {
-      const response = await this.request(() => this.api.putNav(validation.value));
+      const response = await this.persistNav(validation.value);
       if (!response.ok) {
         return { ok: false, error: response.error ?? '导航数据写入失败' };
       }
@@ -998,7 +1012,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         : { ok: false, reason: 'invalid-data', message: decision.message };
     }
     try {
-      const response = await this.request(() => this.api.putNav(decision.nav));
+      const response = await this.persistNav(decision.nav);
       if (!response.ok) {
         return {
           ok: false,

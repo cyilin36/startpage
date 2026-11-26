@@ -264,8 +264,8 @@ export class HttpStartpageApi implements StartpageApi {
     throw new ApiError('服务端返回的插件私有数据写入结果异常', 200);
   }
 
-  async putNav(nav: unknown): Promise<NavPutResponse> {
-    const payload = await this.jsonRequest<unknown>(API_ROUTES.nav, 'PUT', { nav });
+  async putNav(nav: unknown, baseNav?: unknown): Promise<NavPutResponse> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.nav, 'PUT', { nav, baseNav });
     if (isRecord(payload) && typeof payload.ok === 'boolean') {
       return payload as unknown as NavPutResponse;
     }

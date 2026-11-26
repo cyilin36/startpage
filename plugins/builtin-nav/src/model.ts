@@ -7,14 +7,15 @@
 import {
   cloneNavData,
   ENV_OVERRIDE_STORAGE_KEY,
-  envFallbackOrder,
   findBuiltin,
   isSafeHref,
   LIMITS,
   nextEnvId,
   nextNavItemId,
+  normalizeCardColor,
+  navIconError,
+  normalizeNavIcon,
   resolveIcon,
-  resolveNavUrl,
   trimTo,
 } from '@shared';
 import type { NavData, NavItem, NavWriteResult, ResolvedIcon } from '@shared';
@@ -95,21 +96,22 @@ export function viewCssVars(view: ViewConfig): Record<string, string> {
 /* 导航数据编辑 reducer                                                */
 /* ------------------------------------------------------------------ */
 
+export type NavMode = 'default' | 'lan';
+
 export interface NavItemDraft {
   name: string;
   icon: string;
+  cardColor?: string;
   urls: Record<string, string>;
 }
 
 /** 过滤掉空值与非法地址，保留合法的 http(s) 网址。 */
 export function sanitizeUrls(raw: unknown): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(asRecord(raw))) {
-    if (typeof value !== 'string') continue;
-    const url = value.trim();
-    const envId = key.trim().toLowerCase();
-    if (!envId || !url || !isSafeHref(url)) continue;
-    result[envId] = url;
+  const source = asRecord(raw);
+  for (const mode of ['default', 'lan'] as const) {
+    const url = source[mode];
+    if (typeof url === 'string' && isSafeHref(url)) result[mode] = url.trim();
   }
   return result;
 }
@@ -123,8 +125,10 @@ export function validateItemDraft(draft: Partial<NavItemDraft>): string[] {
     errors.push(`站点名称最多 ${LIMITS.nameLength} 个字符`);
   }
   const icon = typeof draft.icon === 'string' ? draft.icon.trim() : '';
-  if (icon.length > LIMITS.iconLength) {
-    errors.push(`图标字符串最多 ${LIMITS.iconLength} 个字符`);
+  const iconError = navIconError(icon);
+  if (iconError) errors.push(iconError);
+  if (draft.cardColor !== undefined && draft.cardColor !== '' && !normalizeCardColor(draft.cardColor)) {
+    errors.push('卡片颜色必须是 #RRGGBB 或 #RRGGBBAA');
   }
   for (const [envId, rawUrl] of Object.entries(draft.urls ?? {})) {
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
@@ -141,10 +145,12 @@ export function createNavItem(
   draft: NavItemDraft,
 ): { nav: NavData; itemId: string } {
   const next = cloneNavData(nav);
+  const cardColor = normalizeCardColor(draft.cardColor);
   const item: NavItem = {
+    ...(cardColor ? { cardColor } : {}),
     id: nextNavItemId(next.items),
     name: trimTo(draft.name, LIMITS.nameLength) || '未命名站点',
-    icon: trimTo(draft.icon, LIMITS.iconLength),
+    icon: normalizeNavIcon(draft.icon),
     urls: sanitizeUrls(draft.urls),
   };
   next.items.push(item);
@@ -158,8 +164,13 @@ export function updateNavItem(nav: NavData, itemId: string, draft: NavItemDraft)
   if (!item) return next;
   const name = trimTo(draft.name, LIMITS.nameLength);
   if (name) item.name = name;
-  item.icon = trimTo(draft.icon, LIMITS.iconLength);
-  item.urls = sanitizeUrls(draft.urls);
+  item.icon = normalizeNavIcon(draft.icon);
+  if (draft.cardColor !== undefined) {
+    const color = normalizeCardColor(draft.cardColor);
+    if (color) item.cardColor = color;
+    else if (draft.cardColor === '') delete item.cardColor;
+  }
+  item.urls = sanitizeUrls({ ...item.urls, ...draft.urls });
   return next;
 }
 
@@ -214,35 +225,32 @@ export function removeEnv(nav: NavData, envId: string): NavData {
   return next;
 }
 
-/** 从某个展示环境出发的回退顺序。 */
-export function fallbackOrderFor(nav: NavData, displayEnv: string): string[] {
-  return envFallbackOrder({ ...nav, activeEnv: displayEnv });
-}
-
 export interface NavCardModel {
   id: string;
   name: string;
   icon: ResolvedIcon;
+  cardColor?: string;
   /** 当前展示环境下可用的地址，空串表示不可点击。 */
   url: string;
   available: boolean;
   /** 若地址来自回退环境，记录该环境 ID。 */
-  fallbackEnv: string | null;
+  fallbackEnv: NavMode | null;
 }
 
 /** 生成导航卡片视图模型：环境回退与图标降级都在此处完成。 */
-export function buildNavCards(nav: NavData, displayEnv: string): NavCardModel[] {
-  const order = fallbackOrderFor(nav, displayEnv);
+export function buildNavCards(nav: NavData, displayEnv: NavMode): NavCardModel[] {
+  const other = displayEnv === 'lan' ? 'default' : 'lan';
   return nav.items.map((item) => {
-    const url = resolveNavUrl(item, displayEnv, order);
-    const usedEnv = order.find((envId) => Boolean(item.urls[envId])) ?? null;
+    const fallbackEnv = !item.urls[displayEnv] && item.urls[other] ? other : null;
+    const url = item.urls[displayEnv] || item.urls[other] || '';
     return {
       id: item.id,
       name: item.name,
       icon: resolveIcon(item.icon, item.name),
+      ...(item.cardColor ? { cardColor: item.cardColor } : {}),
       url,
       available: Boolean(url),
-      fallbackEnv: usedEnv && usedEnv !== displayEnv ? usedEnv : null,
+      fallbackEnv,
     };
   });
 }
@@ -264,6 +272,7 @@ export function draftFromItem(item: NavItem | undefined): NavItemDraft {
   return {
     name: item?.name ?? '',
     icon: item?.icon ?? '',
+    ...(item?.cardColor ? { cardColor: item.cardColor } : {}),
     urls: { ...(item?.urls ?? {}) },
   };
 }
