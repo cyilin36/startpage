@@ -57,7 +57,7 @@ export function createDefaultSearchConfig(): SearchConfig {
     engine: 'google',
     customEngines: [],
     placeholder: DEFAULT_PLACEHOLDER,
-    openInNewTab: true,
+    openInNewTab: false,
     ...DEFAULT_SEARCH_COLORS,
   };
 }

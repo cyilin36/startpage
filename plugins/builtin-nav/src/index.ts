@@ -1,6 +1,7 @@
 import type { NavData, NavGroup, NavItem, PluginContext, PluginManifest, PluginModule } from '@shared';
 import { navEnvLabel, throttle, UNGROUPED_ID } from '@shared';
 import { createIconNode, el, ensurePositioned, injectStyles, makeButton, safeLocalStorage, svgIcon } from '../../_shared/dom';
+import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY } from '../../_shared/nav-search';
 import { buildNavCards, createNavItem, navWriteErrorMessage, normalizeViewConfig, readEnvOverride, readonlyBannerText, removeNavItem, updateNavItem, validateItemDraft, viewCssVars, writeEnvOverride } from './model';
 import type { NavCardModel, NavMode } from './model';
 import { addGroup, deleteGroup, groupList, moveGroup, moveSite, renameGroup } from './groups';
@@ -42,6 +43,9 @@ class NavPlugin {
   private readonly root = el('div', 'nav');
   private readonly main = el('div', 'nav-main');
   private readonly groups = el('div', 'nav-groups');
+  private readonly noMatches = el('p', 'readonly-banner', '未找到匹配的导航站点');
+  private readonly searchText = new Map<string, string>();
+  private query = '';
   private readonly banner = el('p', 'readonly-banner');
   private readonly toggle = makeButton('', 'mode-picker mode-toggle');
   private readonly storage = safeLocalStorage();
@@ -67,7 +71,9 @@ class NavPlugin {
   mount(): void {
     ensurePositioned(this.container);
     injectStyles(this.container, NAV_STYLES);
-    this.main.append(this.banner, this.groups);
+    this.noMatches.setAttribute('role', 'status');
+    this.noMatches.hidden = true;
+    this.main.append(this.banner, this.groups, this.noMatches);
     const scroll = el('div', 'nav-scroll');
     scroll.append(this.main);
     this.toggle.addEventListener('click', () => {
@@ -87,6 +93,14 @@ class NavPlugin {
     }
     window.addEventListener('resize', this.report);
     this.update(this.ctx);
+    this.ctx.bus.on(NAV_SEARCH_QUERY, value => {
+      if (typeof value !== 'string') return;
+      const query = value.trim().toLowerCase();
+      if (query === this.query) return;
+      this.query = query;
+      this.filterSites();
+    });
+    this.ctx.bus.emit(REQUEST_NAV_SEARCH_QUERY);
     this.ctx.onCleanup(() => this.destroy());
   }
 
@@ -136,7 +150,12 @@ class NavPlugin {
     const list = groupList(nav);
     const byGroup = new Map(list.map(group => [group.id, [] as NavCardModel[]]));
     const cards = buildNavCards(nav, active);
-    nav.items.forEach((item, i) => byGroup.get(byGroup.has(item.groupId ?? '') ? item.groupId! : UNGROUPED_ID)?.push(cards[i]));
+    this.searchText.clear();
+    nav.items.forEach((item, i) => {
+      const groupId = byGroup.has(item.groupId ?? '') ? item.groupId! : UNGROUPED_ID;
+      byGroup.get(groupId)?.push(cards[i]);
+      this.searchText.set(item.id, [item.name, ...Object.values(item.urls)].join('\n').toLowerCase());
+    });
     this.groups.replaceChildren(...list.map((group, i) => this.group(group, i, list, byGroup.get(group.id)!, view.columns, nav)));
     if (this.editing) {
       const add = makeButton('', 'add-group');
@@ -145,8 +164,27 @@ class NavPlugin {
       add.onclick = () => this.editGroup();
       this.groups.append(add);
     }
+    this.filterSites();
     if (key && !this.dialog) this.focus(key);
     this.report();
+  }
+
+  private filterSites(): void {
+    // 编辑时保留完整顺序，避免拖放或方向键排序跳过被隐藏的站点。
+    const query = this.editing ? '' : this.query;
+    let any = false;
+    for (const group of this.groups.querySelectorAll<HTMLElement>('.nav-group')) {
+      const groupMatches = !query || group.getAttribute('aria-label')!.toLowerCase().includes(query);
+      let matched = false;
+      for (const site of group.querySelectorAll<HTMLElement>('.site-slot')) {
+        const visible = groupMatches || !!this.searchText.get(site.dataset.siteId!)?.includes(query);
+        site.hidden = !visible;
+        matched ||= visible;
+      }
+      group.hidden = !!query && !matched;
+      any ||= matched;
+    }
+    this.noMatches.hidden = !query || any;
   }
 
   private group(group: NavGroup, index: number, list: NavGroup[], cards: NavCardModel[], columns: number, nav: NavData): HTMLElement {

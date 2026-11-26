@@ -18,6 +18,7 @@ import {
   svgIcon,
 } from '../../_shared/dom';
 import type { Overlay } from '../../_shared/dom';
+import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY } from '../../_shared/nav-search';
 import { engineIcon } from './icons';
 import {
   DEFAULT_PLACEHOLDER,
@@ -70,7 +71,7 @@ const manifest: PluginManifest = {
             key: 'search.openInNewTab',
             type: 'boolean',
             label: '在新标签页打开搜索结果',
-            default: true,
+            default: false,
           },
         ],
       },
@@ -159,7 +160,7 @@ const STYLES = `
   font-size: 16px;
 }
 .search-input::placeholder { color: currentColor; opacity: .68; }
-.search-engine, .search-submit {
+.search-engine, .search-submit, .search-clear {
   flex: none;
   display: grid;
   place-items: center;
@@ -174,11 +175,13 @@ const STYLES = `
 }
 .search-engine { padding-left: 4px; }
 .search-submit { padding-right: 4px; }
+.search-clear { width: 32px; }
+.search-clear .icon, .search-clear svg { display: block; width: 16px; height: 16px; }
 @media (hover: hover) {
-  .search-engine:hover, .search-submit:hover { background: var(--button-highlight); }
+  .search-card button:hover { background: var(--button-highlight); }
 }
 .search-engine[aria-expanded="true"], .search-engine:active, .search-submit:active { background: var(--button-highlight); }
-.search-engine:focus-visible, .search-submit:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+.search-card button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .engine-icon, .search-submit .icon { display: grid; width: 22px; height: 22px; }
 .engine-icon svg, .engine-icon img, .search-submit svg { width: 100%; height: 100%; }
 .engine-icon img { object-fit: contain; }
@@ -242,6 +245,7 @@ interface SearchRefs {
   root: HTMLDivElement;
   card: HTMLFormElement;
   input: HTMLInputElement;
+  clear: HTMLButtonElement;
   engineButton: HTMLButtonElement;
   menu: HTMLDivElement;
 }
@@ -285,6 +289,7 @@ class SearchPlugin {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    if (this.refs?.input.value) this.clearQuery();
     this.dismissOverlay?.();
     this.dismissOverlay = null;
     this.overlay?.dispose();
@@ -318,7 +323,11 @@ class SearchPlugin {
     submit.setAttribute('aria-label', '搜索');
     submit.append(svgIcon('search'));
 
-    card.append(engineButton, input, submit);
+    const clear = makeButton('', 'search-clear', '清空搜索');
+    clear.setAttribute('aria-label', '清空搜索');
+    clear.append(svgIcon('close'));
+    clear.hidden = true;
+    card.append(engineButton, input, clear, submit);
     wrap.append(card);
 
     const menu = el('div', 'engine-menu');
@@ -328,7 +337,7 @@ class SearchPlugin {
     root.append(wrap, menu);
     this.container.append(root);
 
-    this.refs = { root, card, input, engineButton, menu };
+    this.refs = { root, card, input, clear, engineButton, menu };
 
     this.overlay = createOverlay(menu, {
       onToggle: (open) => {
@@ -345,8 +354,14 @@ class SearchPlugin {
       this.submitSearch();
     });
 
+    input.addEventListener('input', () => this.publishQuery());
+    this.ctx.bus.on(REQUEST_NAV_SEARCH_QUERY, () => this.publishQuery());
+    this.refs.clear.addEventListener('click', () => {
+      this.clearQuery();
+      input.focus();
+    });
     input.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') input.value = '';
+      if (event.key === 'Escape' && !event.isComposing && input.value) this.clearQuery();
     });
 
     engineButton.addEventListener('click', () => {
@@ -436,12 +451,24 @@ class SearchPlugin {
 
   /* ---------------- 交互 ---------------- */
 
+  private publishQuery(): void {
+    const { input, clear } = this.refs;
+    clear.hidden = !input.value;
+    this.ctx.bus.emit(NAV_SEARCH_QUERY, input.value);
+  }
+
+  private clearQuery(): void {
+    this.refs.input.value = '';
+    this.publishQuery();
+  }
+
   private submitSearch(): void {
     const url = buildSearchUrl(this.refs.input.value, this.config);
     if (!url) {
       this.refs.input.focus();
       return;
     }
+    this.clearQuery();
     if (this.config.openInNewTab) window.open(url, '_blank', 'noopener,noreferrer');
     else window.location.assign(url);
   }
@@ -483,17 +510,15 @@ class SearchPlugin {
       this.refs.input.select();
       return;
     }
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing) return;
     if (this.overlay.isOpen()) {
       this.overlay.hide();
       this.refs.engineButton.focus();
       return;
     }
-    if (eventPathIncludes(event, this.refs.input)) {
-      this.refs.input.value = '';
-      return;
+    if (this.refs.input.value && (!editable || eventPathIncludes(event, this.refs.input))) {
+      this.clearQuery();
     }
-    if (!editable && this.refs.input.value) this.refs.input.value = '';
   };
 
   private reportCurrentArea(): void {
