@@ -549,7 +549,10 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.notify();
   }
 
-  async install(source: string, options: { enabled?: boolean } = {}): Promise<InstallResult> {
+  async install(
+    source: string,
+    options: { enabled?: boolean } = {},
+  ): Promise<InstallResult> {
     const raw = typeof source === 'string' ? source.trim() : '';
     if (!raw) return { ok: false, error: '安装来源不能为空' };
     try {
@@ -751,7 +754,9 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
             error: `更新包插件 ID 为 ${manifest.id}，与已安装插件 ${entry.id} 不一致`,
           };
         }
-        const info = mergePluginInfo(pluginInfoFromManifest(manifest), entry.info);
+        // 单文件的清单字段随新版整体替换；仅保留不由模块声明的附加信息。
+        const { license, repository, tags, changelog } = entry.info ?? {};
+        const info = mergePluginInfo({ license, repository, tags, changelog }, pluginInfoFromManifest(manifest));
         nextEntry = {
           id: entry.id,
           enabled: entry.enabled,
@@ -818,8 +823,12 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         };
       }
       const state = this.requireState();
+      const current = state.plugins.find((plugin) => plugin.id === entry.id);
+      if (!current || current.source !== entry.source || current.entry !== entry.entry) {
+        return { ok: false, id: pluginId, fromVersion, error: '插件已移除或安装来源已变更，请重新检查后更新' };
+      }
       const nextPlugins = state.plugins.map((plugin) =>
-        plugin.id === entry.id ? nextEntry : plugin,
+        plugin.id === entry.id ? { ...nextEntry, enabled: plugin.enabled } : plugin,
       );
       const applied = await this.request(() => this.api.putPlugins(nextPlugins));
       this.applyServerState(applied);

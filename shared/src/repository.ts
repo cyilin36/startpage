@@ -14,10 +14,11 @@ import type {
   PluginInfo,
   PluginManifest,
   PluginOrigin,
+  PluginPrerequisite,
   RepositoryIndex,
   RepositoryIndexItem,
 } from './types';
-import { isPlainObject } from './nav';
+import { isPlainObject, isSafeHref } from './nav';
 
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,31}$/;
@@ -94,8 +95,31 @@ function readTags(
   return tags.length > 0 ? tags : undefined;
 }
 
+/** 前置仅供展示；忽略无效项，仅显式空数组清除低优先级声明。 */
+export function normalizePluginPrerequisites(
+  raw: unknown,
+  ownerId?: string,
+): PluginPrerequisite[] | undefined {
+  if (!Array.isArray(raw) || raw.length > 64) return undefined;
+  const items: PluginPrerequisite[] = [];
+  const seen = new Set<string>();
+  raw.forEach((entry) => {
+    if (!isPlainObject(entry)) return;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    if (!isRepositoryPluginId(id) || id === ownerId || seen.has(id)) return;
+    seen.add(id);
+    const item: PluginPrerequisite = { id };
+    const name = readText(entry, 'name', null, '', 64);
+    const url = readText(entry, 'url', null, '', 2048);
+    if (name) item.name = name;
+    if (url && /^https?:\/\//i.test(url) && isSafeHref(url)) item.url = url;
+    items.push(item);
+  });
+  return items.length > 0 || raw.length === 0 ? items : undefined;
+}
+
 /** 宽容归一化插件展示信息：非法字段丢弃，不抛异常。 */
-export function normalizePluginInfo(raw: unknown): PluginInfo | undefined {
+export function normalizePluginInfo(raw: unknown, ownerId?: string): PluginInfo | undefined {
   if (!isPlainObject(raw)) return undefined;
   const info: PluginInfo = {};
   const name = readText(raw, 'name', null, '', 64);
@@ -107,6 +131,8 @@ export function normalizePluginInfo(raw: unknown): PluginInfo | undefined {
   const repository = readText(raw, 'repository', null, '', 2048);
   const changelog = readText(raw, 'changelog', null, '', 20000);
   const tags = readTags(raw, null, '');
+  const prerequisites = normalizePluginPrerequisites(raw.prerequisites, ownerId);
+  if (prerequisites !== undefined) info.prerequisites = prerequisites;
   if (name) info.name = name;
   if (version && isRepositoryVersion(version)) info.version = version;
   if (description) info.description = description;
@@ -130,7 +156,8 @@ export function pluginInfoFromManifest(
     description: manifest.description,
     author: manifest.author,
     homepage: manifest.website,
-  });
+    prerequisites: manifest.prerequisites,
+  }, manifest.id);
 }
 
 /** 合并展示信息：靠后的来源优先，空字段不覆盖已有值。 */
@@ -259,6 +286,8 @@ export function validateRepositoryIndex(
       const license = readText(item, 'license', errors, path, 64);
       const info = validateInfoFile(item, errors, path);
       const tags = readTags(item, errors, path);
+      const prerequisites = normalizePluginPrerequisites(item.prerequisites, id);
+      if (prerequisites !== undefined) entryItem.prerequisites = prerequisites;
       if (itemName) entryItem.name = itemName;
       if (descriptionValue) entryItem.description = descriptionValue;
       if (version) {

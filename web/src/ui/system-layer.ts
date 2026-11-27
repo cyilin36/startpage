@@ -110,7 +110,7 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
 
   const ctx: UiContext = {
     host,
-    confirm: (options) => (confirm ? confirm.ask(options) : Promise.resolve(false)),
+    confirm: (options) => (isOpen && !destroyed && confirm ? confirm.ask(options) : Promise.resolve(false)),
     toast: (message, tone) => toasts.show(message, tone),
     refresh: () => refreshActive(),
     close: () => closeModal(),
@@ -131,12 +131,16 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
     const existing = panels.get(id);
     if (existing) return existing;
     const definition = PANEL_DEFS.find((entry) => entry.id === id) ?? PANEL_DEFS[0];
-    const panel = definition.create(ctx);
+    const panel = definition.create({
+      ...ctx,
+      confirm: (options) => activePanelId === id ? ctx.confirm(options) : Promise.resolve(false),
+    });
     panels.set(definition.id, panel);
     return panel;
   }
 
   function selectPanel(id: SettingsPanelId): void {
+    if (id !== activePanelId) confirm?.cancel();
     activePanelId = id;
     for (const [panelId, button] of tabButtons) {
       const selected = panelId === id;
@@ -305,7 +309,7 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
       isOpen = true;
     }
     selectPanel(requested ?? activePanelId);
-    tabButtons.get(activePanelId)?.focus();
+    if (!confirm?.isOpen) tabButtons.get(activePanelId)?.focus();
   }
 
   function closeModal(): void {

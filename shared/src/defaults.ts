@@ -136,7 +136,7 @@ export function normalizePlugins(raw: unknown): PluginEntry[] {
         ? item.entry.trim()
         : builtin?.entry;
     const manifest = normalizeManifest(item.manifest);
-    const info = normalizePluginInfo(item.info);
+    const info = normalizePluginInfo(item.info, id);
     const origin = normalizePluginOrigin(item.origin);
     plugins.push({
       id,

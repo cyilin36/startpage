@@ -168,6 +168,13 @@ export interface PluginSettingsSchema {
   sections: SettingsSection[];
 }
 
+/** 提示用户安装或启用的前置插件；不会自动安装。 */
+export interface PluginPrerequisite {
+  id: string;
+  name?: string;
+  url?: string;
+}
+
 /** 插件清单。每个插件必须提供。 */
 export interface PluginManifest {
   /** 全局唯一 ID，小写 kebab-case。 */
@@ -193,6 +200,7 @@ export interface PluginManifest {
   icon?: string;
   /** 插件主页或仓库地址。 */
   website?: string;
+  prerequisites?: PluginPrerequisite[];
 }
 
 /**
@@ -218,6 +226,7 @@ export interface PluginInfo {
   repository?: string;
   tags?: string[];
   changelog?: string;
+  prerequisites?: PluginPrerequisite[];
 }
 
 /**
@@ -554,6 +563,7 @@ export interface RepositoryIndexItem {
   homepage?: string;
   license?: string;
   tags?: string[];
+  prerequisites?: PluginPrerequisite[];
   /** 自定义信息文件相对路径；缺省为入口同目录的 `plugin.json`。 */
   info?: string;
 }

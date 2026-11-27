@@ -274,6 +274,7 @@ function indexItemInfo(item: RepositoryIndexItem): PluginInfo {
   if (item.homepage) info.homepage = item.homepage;
   if (item.license) info.license = item.license;
   if (item.tags && item.tags.length > 0) info.tags = [...item.tags];
+  if (item.prerequisites !== undefined) info.prerequisites = item.prerequisites;
   return info;
 }
 
@@ -505,13 +506,14 @@ export class RepositoryManager {
     item: RepositoryIndexItem,
   ): Promise<PluginInfo> {
     const infoPath = item.info ?? defaultInfoPath(item.entry);
-    const sidecar = await this.readInfoFile(rootReal, infoPath);
+    const sidecar = await this.readInfoFile(rootReal, infoPath, item.id);
     return mergePluginInfo(sidecar, indexItemInfo(item)) ?? {};
   }
 
   private async readInfoFile(
     rootReal: string,
     relativePath: string,
+    pluginId: string,
   ): Promise<PluginInfo | undefined> {
     const infoFile = await this.resolveRepoPath(rootReal, relativePath);
     if (!infoFile) return undefined;
@@ -536,7 +538,7 @@ export class RepositoryManager {
     } catch {
       throw new HttpError(400, `插件信息文件不是合法的 JSON：${relativePath}`);
     }
-    return normalizePluginInfo(parsed);
+    return normalizePluginInfo(parsed, pluginId);
   }
 
   private remember(

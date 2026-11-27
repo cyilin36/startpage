@@ -74,7 +74,7 @@ function normalizePluginEntries(raw: unknown, errors: string[], warnings: string
     }
     const entry = typeof item.entry === 'string' && item.entry.trim() ? item.entry.trim() : builtin?.entry;
     const manifest = normalizeManifest(item.manifest);
-    const info = normalizePluginInfo(item.info);
+    const info = normalizePluginInfo(item.info, id);
     const origin = normalizePluginOrigin(item.origin);
     plugins.push({
       id,

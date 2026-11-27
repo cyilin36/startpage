@@ -1476,6 +1476,78 @@ ${COLOR_PICKER_STYLES}
   text-decoration: underline;
 }
 
+.sp-install-notice {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: min(350px, calc(100% - 24px));
+  max-height: min(320px, 50%);
+  padding: 12px 14px;
+  border: 1px solid var(--sp-settings-border);
+  border-radius: var(--sp-settings-radius-sm);
+  background: var(--sp-settings-surface);
+  color: var(--sp-settings-text);
+  box-shadow: var(--sp-settings-shadow);
+}
+
+.sp-install-notice-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.sp-install-notice-head h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.sp-install-notice-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sp-install-notice-body .sp-prerequisites {
+  margin: 8px 0 4px;
+}
+
+.sp-prerequisites {
+  margin-top: 5px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--sp-settings-border);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.sp-prerequisites-list {
+  display: grid;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp-prerequisite {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.sp-prerequisite-state {
+  color: var(--sp-settings-text-muted);
+}
+
+.sp-prerequisite a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .sp-chip-tag {
   font-size: 11px;
 }
@@ -1765,6 +1837,9 @@ ${COLOR_PICKER_STYLES}
 
 .sp-confirm {
   width: min(420px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px;
   border: 1px solid var(--sp-border);
   border-radius: var(--sp-radius);

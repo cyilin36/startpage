@@ -53,7 +53,12 @@ export function createConfirmController(): ConfirmController {
     confirmButton = null;
     const target = returnFocus;
     returnFocus = null;
-    if (target && target.isConnected) target.focus();
+    if (target?.isConnected && target !== document.body && !target.matches(':disabled')) {
+      target.focus();
+    } else {
+      // 触发按钮可能已被禁用或移除，保留设置页内的键盘焦点。
+      layer.parentElement?.focus();
+    }
     resolve?.(value);
   };
 
@@ -78,7 +83,7 @@ export function createConfirmController(): ConfirmController {
     if (!event.shiftKey && active === last) {
       event.preventDefault();
       first.focus();
-    } else if (event.shiftKey && (active === first || active === dialog)) {
+    } else if (event.shiftKey && (active === first || !nodes.some((node) => node === active))) {
       event.preventDefault();
       last.focus();
     }

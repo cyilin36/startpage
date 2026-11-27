@@ -16,6 +16,7 @@ import {
   pluginStateBadge,
   setBusy,
 } from '../dom';
+import { createInstallNotice, prerequisiteDetails, refreshPrerequisiteStates } from '../prerequisites';
 
 interface RowState {
   plugin: PluginRuntimeView;
@@ -29,6 +30,7 @@ interface RowRefs {
   id: HTMLElement;
   chips: HTMLElement;
   info: HTMLElement;
+  infoSignature?: string;
   meta: HTMLElement;
   error: HTMLElement;
   toggle: HTMLInputElement;
@@ -137,16 +139,20 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   const builtinList = el('div', 'sp-builtin-list');
   builtinSection.append(builtinList);
 
-  element.append(head, status, list, installSection, builtinSection);
+  const installNotice = createInstallNotice();
+  element.append(head, status, list, installSection, builtinSection, installNotice.element);
 
   // ── 状态与行管理 ─────────────────────────────────────────────────────
   const rows = new Map<string, RowRefs>();
+  const updating = new Set<string>();
   let current: HostState = host.getState();
+  let installedById = new Map(current.plugins.map((plugin) => [plugin.id, plugin]));
   let dragId: string | null = null;
   let dropTargetId: string | null = null;
   let builtinSignature = '';
   let activePreview: RepositoryPreview | null = null;
   const repoSelection = new Set<string>();
+
   /** 列表显示方向：默认倒序，顶部为最高层；仅影响显示，不改变层级。 */
   let sortDesc = true;
 
@@ -218,9 +224,10 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     }
   }
 
-  async function runToggle(pluginId: string, enabled: boolean): Promise<void> {
+  async function runToggle(plugin: PluginRuntimeView, enabled: boolean): Promise<void> {
     try {
-      await host.setEnabled(pluginId, enabled);
+      await host.setEnabled(plugin.id, enabled);
+      setStatus(`已${enabled ? '启用' : '禁用'}「${plugin.name || plugin.id}」。`, 'success');
     } catch (error) {
       setStatus(`切换启用状态失败：${messageOf(error)}`, 'error');
     } finally {
@@ -229,6 +236,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   }
 
   async function runUpdate(plugin: PluginRuntimeView): Promise<void> {
+    if (updating.has(plugin.id)) return;
+    updating.add(plugin.id);
+    ctx.refresh();
     const name = plugin.name || plugin.id;
     setStatus(`正在更新「${name}」…`, 'info');
     try {
@@ -248,6 +258,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     } catch (error) {
       setStatus(`更新失败：${messageOf(error)}`, 'error');
     } finally {
+      updating.delete(plugin.id);
       ctx.refresh();
     }
   }
@@ -299,6 +310,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       if (result.ok) {
         const installed = result.id ?? label;
         setStatus(`插件 ${installed} 已安装。`, 'success');
+        if (result.id) installNotice.show([result.id], host.getState().plugins);
         ctx.toast(`已安装 ${label}`, 'success');
         if (origin === 'url') installInput.value = '';
       } else {
@@ -356,6 +368,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     }
     meta.append(el('code', 'sp-plugin-version', candidate.entryPath));
     body.append(meta);
+    if (candidate.info.prerequisites?.length) {
+      body.append(prerequisiteDetails(candidate.info.prerequisites, installedById));
+    }
     return body;
   }
 
@@ -443,6 +458,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     setBusy(installSubmit, true, '拉取中…');
     setStatus('正在拉取仓库并解析索引…', 'info');
     try {
+      clearRepositoryPreview();
       const preview = await host.previewRepository(source);
       renderRepositoryPreview(preview);
       setStatus(`仓库拉取成功，共 ${preview.plugins.length} 个插件，请勾选后安装。`, 'success');
@@ -476,6 +492,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
         ctx.toast(`已安装 ${result.installed.length} 个插件`, 'success');
       }
       if (result.installed.length > 0) {
+        installNotice.show(result.installed, host.getState().plugins);
         clearRepositoryPreview();
         installInput.value = '';
       }
@@ -584,7 +601,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     };
 
     toggle.addEventListener('change', () => {
-      void runToggle(rowState.plugin.id, toggle.checked);
+      void runToggle(rowState.plugin, toggle.checked);
     });
     moveUp.addEventListener('click', () => {
       // 倒序显示时，「上移」意味着层级升高（序号增大）。
@@ -659,22 +676,15 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     return refs;
   }
 
-  function refreshRow(
-    row: RowRefs,
-    plugin: PluginRuntimeView,
-    index: number,
-    plugins: readonly PluginRuntimeView[],
-  ): void {
-    row.state.plugin = plugin;
-    row.root.classList.toggle('sp-row-disabled', !plugin.enabled);
-    row.root.dataset.state = plugin.state;
-    row.index.textContent = String(plugin.order + 1);
-    row.name.textContent = plugin.name || plugin.id;
-    row.name.title = plugin.description ?? plugin.name;
-    row.id.textContent = plugin.id;
-
+  function refreshInfo(row: RowRefs, info: PluginRuntimeView['info']): void {
+    // 宿主快照可能是新对象。声明不变时仅刷新前置状态，避免替换正在聚焦的链接。
+    const signature = JSON.stringify(info ?? null);
+    if (row.infoSignature === signature) {
+      if (info?.prerequisites?.length) refreshPrerequisiteStates(row.info, installedById);
+      return;
+    }
+    row.infoSignature = signature;
     row.info.replaceChildren();
-    const info = plugin.info;
     if (info?.description) {
       row.info.append(el('p', 'sp-plugin-desc', info.description));
     }
@@ -697,7 +707,26 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       infoLine.append(link);
     }
     if (infoLine.childElementCount > 0) row.info.append(infoLine);
+    if (info?.prerequisites?.length) {
+      row.info.append(prerequisiteDetails(info.prerequisites, installedById));
+    }
     row.info.hidden = row.info.childElementCount === 0;
+  }
+
+  function refreshRow(
+    row: RowRefs,
+    plugin: PluginRuntimeView,
+    index: number,
+    plugins: readonly PluginRuntimeView[],
+  ): void {
+    row.state.plugin = plugin;
+    row.root.classList.toggle('sp-row-disabled', !plugin.enabled);
+    row.root.dataset.state = plugin.state;
+    row.index.textContent = String(plugin.order + 1);
+    row.name.textContent = plugin.name || plugin.id;
+    row.name.title = plugin.description ?? plugin.name;
+    row.id.textContent = plugin.id;
+    refreshInfo(row, plugin.info);
 
     row.chips.replaceChildren();
     for (const identifier of plugin.identifiers) {
@@ -794,7 +823,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       ? origin.kind !== 'builtin'
       : !plugin.baseLayer && /^https?:\/\//i.test(plugin.source);
     row.update.hidden = !updatable;
-    row.update.disabled = plugin.state === 'loading';
+    row.update.disabled = plugin.state === 'loading' || updating.has(plugin.id);
     row.update.setAttribute('aria-label', `更新插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
     row.reload.setAttribute('aria-label', `重新加载插件 ${plugin.name || plugin.id}`);
@@ -833,6 +862,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
 
   function refresh(state: HostState): void {
     current = state;
+    installedById = new Map(state.plugins.map((plugin) => [plugin.id, plugin]));
+    if (activePreview) refreshPrerequisiteStates(repoPreview, installedById);
+    if (!installNotice.element.hidden) refreshPrerequisiteStates(installNotice.element, installedById);
     syncSortToggle();
     const plugins = displayPlugins(state.plugins);
     const seen = new Set<string>();

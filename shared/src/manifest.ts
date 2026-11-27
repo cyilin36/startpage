@@ -16,6 +16,7 @@ import type {
   WorkAreaSpec,
 } from './types';
 import { isPlainObject } from './nav';
+import { normalizePluginPrerequisites } from './repository';
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,31}$/;
@@ -389,6 +390,7 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
     }
   }
 
+  const prerequisites = normalizePluginPrerequisites(raw.prerequisites, id);
   const settings = raw.settings === undefined ? undefined : validatePluginSettingsSchema(raw.settings, errors);
   const workArea = validateWorkArea(raw.workArea, errors);
   if (raw.dynamicWorkArea !== undefined && typeof raw.dynamicWorkArea !== 'boolean') {
@@ -407,6 +409,7 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
     version,
     identifiers,
     ...(permissions.length > 0 ? { permissions } : {}),
+    ...(prerequisites !== undefined ? { prerequisites } : {}),
     ...(settings ? { settings } : {}),
     ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
     ...(typeof raw.author === 'string' ? { author: raw.author } : {}),
