@@ -37,6 +37,9 @@
       "homepage": "https://example.com/clock",
       "license": "MIT",
       "tags": ["工具"],
+      "prerequisites": [
+        { "id": "ext-calendar", "name": "日历", "url": "https://example.com/calendar" }
+      ],
       "info": "dist/meta.json"
     }
   ]
@@ -66,6 +69,7 @@
 | `homepage` | 否 | 插件主页，仅 `http(s)` 地址 |
 | `license` | 否 | 许可标识，不超过 64 字符 |
 | `tags` | 否 | 标签数组，最多 10 项，每项不超过 32 字符 |
+| `prerequisites` | 否 | [前置插件列表](./plugin-protocol.md#前置插件)。也可声明在 `plugin.json`，供拉取仓库时读取。 |
 | `info` | 否 | 自定义信息文件路径，以 `.json` 结尾；缺省为入口同目录的 `plugin.json` |
 
 - 同一索引内 `id` 与 `entry` 均不得重复。
@@ -113,6 +117,7 @@ https://github.com/user/startpage-plugins#v1.2.0
 ```
 
 - 仅支持 `http(s)` 地址，不得包含用户名、密码或查询参数。
+- 「设置 → 插件管理」直接列出候选插件。前置插件的 ID、当前状态和获取链接显示在对应条目中，不影响勾选、安装或启用。
 - 仓库拉取成功后展示仓库名称、说明、主页、引用与提交，以及各插件的信息、入口路径、已安装状态与可更新标记；已安装的插件不可勾选。
 
 ### 4.2 安装流程
@@ -121,6 +126,7 @@ https://github.com/user/startpage-plugins#v1.2.0
 2. 浏览器提交勾选的入口路径，服务端返回已保存的插件资源地址。
 3. 浏览器装载入口模块并校验清单：清单 `id` 必须与仓库索引 `id` 一致，否则该插件安装失败。
 4. 浏览器将 `{ id, enabled, source, entry, manifest, info, origin }` 经 `PUT /api/plugins` 持久化。
+5. 若已安装成功的插件声明了前置，设置页显示一次提示弹窗，可直接打开前置插件的获取链接；安装无需等待确认。
 
 - 安装来源记录 `origin` 的 `kind` 为 `git`、`url` 或 `builtin`，`source` 为原始安装输入。
 - 新安装的插件追加到列表末尾并默认启用。

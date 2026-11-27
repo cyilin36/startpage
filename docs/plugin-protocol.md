@@ -44,6 +44,7 @@ export default plugin;
 | `version` | 是 | 语义化版本 |
 | `identifiers` | 是 | 声明占用的**区域标识**数组（区域基础标识与自由标识）；`data.nav` 不可写入此处 |
 | `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`data.settings`、`data.storage`、`style.settings`（均为权限，不参与区域冲突检测） |
+| `prerequisites` | 否 | 前置插件列表，见下例。仅用于提醒，不改变安装或加载顺序。 |
 | `settings` | 否 | 设置契约：声明后系统层设置页按契约渲染图形化表单（推荐的设置接入方式） |
 | `workArea` | 否 | 默认工作区域建议，见下 |
 | `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
@@ -62,6 +63,22 @@ workArea: {
 ```
 
 清单中的 `name`、`version`、`description`、`author`、`website` 是最低优先级的展示信息来源。从仓库安装时，仓库索引项与入口同目录的 `plugin.json` 可补充展示信息，合并规则见 [`plugin-repository.md`](./plugin-repository.md#3-展示信息)。
+
+### 前置插件
+
+在插件 `manifest` 中用 `prerequisites` 声明前置：
+
+```ts
+prerequisites: [
+  { id: 'ext-calendar', name: '日历', url: 'https://example.com/calendar' },
+]
+```
+
+每项必须提供其他插件的 `id`；`name` 和指向插件主页、仓库或安装说明的绝对 HTTP(S) `url` 均可省略。列表最多 64 项，相同 ID 取首项。
+
+要在拉取仓库时显示前置，请将同样的字段写在入口同目录的 `plugin.json` 或仓库索引项中。按索引项、信息文件、模块 `manifest` 的顺序取首个有效声明，整表替换；省略表示沿用，`[]` 表示没有前置。仓库预览不执行插件脚本；仅在模块中声明的前置会显示在已安装插件条目中。
+
+安装成功后，设置页在非阻塞弹窗中列出本次所装插件的前置、当前状态及可点击的获取链接。批量安装合并提示；未声明前置时不弹窗。关闭提示不改变安装结果，启用或更新不重复弹窗。系统忽略无效的前置项或链接，不自动安装、启用前置插件或调整加载顺序。
 
 ## 3. 生命周期
 
