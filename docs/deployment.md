@@ -31,7 +31,7 @@ docker run -d \
 docker compose up -d --build
 ```
 
-`docker-compose.yml` 已将数据目录挂载到 `./data`，密码与反向代理配置通过环境变量传入。
+`docker-compose.yml` 将服务发布到宿主机端口 `8787`，并将数据目录挂载到 `./data`。
 
 ### 说明
 
@@ -84,11 +84,11 @@ pnpm dev
 | `STATIC_DIR` | `./dist/web` | 前端静态资源目录；二进制模式下缺失时读取内嵌资源 |
 | `STARTPAGE_PASSWORD` | 空 | 访问密码，设置后强制鉴权；可通过系统层「恢复」页修改 |
 | `STARTPAGE_AUTH` | 空 | 设为 `off` 关闭鉴权 |
-| `STARTPAGE_TRUST_PROXY` | 空 | 置于反向代理之后时设为 `1`，启用 `X-Forwarded-For` |
+| `STARTPAGE_TRUST_PROXY` | 空 | 设为 `1` 时使用代理提供的客户端 IP 和协议；不影响端口访问 |
 
 ## 反向代理
 
-起始页为普通 HTTP 服务，无 WebSocket 依赖。反向代理需保留 `Host` 与 `X-Forwarded-*` 头，并转发 Cookie。
+可直接通过 `http://<主机>:8787` 访问。使用反向代理时，无需保留原始 `Host` 或添加 `X-Forwarded-*` 请求头；启用密码后，代理需正常转发会话 Cookie。
 
 Caddy 示例：
 
@@ -107,14 +107,11 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8787;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
 
-反向代理部署时设置 `STARTPAGE_TRUST_PROXY=1`，否则登录限速与日志中的客户端地址不准确。
+仅当所有请求均经过可信代理，且代理覆盖客户端传入的转发头时，可设置 `STARTPAGE_TRUST_PROXY=1`：服务将使用 `X-Forwarded-For` 按客户端 IP 限制登录频率，并根据 `X-Forwarded-Proto` 为 HTTPS 会话设置 `Secure` Cookie。
 
 ## 数据与备份
 
