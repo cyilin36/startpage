@@ -148,7 +148,7 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
   }
   const remove = options.onDelete;
   if (initial && remove) {
-    const button = makeButton('删除', 'site-dialog-button site-dialog-delete');
+    const button = makeButton('删除站点', 'site-dialog-button site-dialog-delete');
     button.addEventListener('click', () => {
       if (!busy && window.confirm(`删除站点「${initial.name}」？`)) void commit(remove);
     });

@@ -188,7 +188,7 @@ export function normalizeNavData(raw: unknown): NavData {
     version: coerceVersion(raw.version),
     envs: effectiveEnvs,
     activeEnv: envIds.has(activeEnv) ? activeEnv : effectiveEnvs[0].id,
-    ...(groups.length ? { groups } : {}),
+    ...(Array.isArray(raw.groups) ? { groups } : {}),
     items,
   };
 }

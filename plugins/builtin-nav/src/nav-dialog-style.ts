@@ -52,6 +52,9 @@ export const NAV_DIALOG_STYLES = `
 .group-dialog { width:min(390px,calc(100% - 24px)); }
 .group-dialog form { display:grid; gap:16px; padding:20px; }
 .group-dialog .site-dialog-actions { margin:0 -20px -20px; }
+.group-removal-description { margin:0; line-height:1.6; overflow-wrap:anywhere; }
+.group-removal-dialog .site-dialog-actions { flex-wrap:wrap; }
+.group-removal-dialog .site-dialog-delete { margin-inline-end:0; border-color:currentColor; }
 @media (max-width:560px) {
   .site-dialog-header,.site-dialog-actions { padding:10px 16px; }
   .site-dialog-body { gap:14px; padding:14px 16px; }

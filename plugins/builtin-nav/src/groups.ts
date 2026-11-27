@@ -4,7 +4,8 @@ import type { NavData, NavGroup, NavItem } from '@shared';
 /** 缺少分组信息的旧数据按原站点顺序展示，不在读取时写回。 */
 export function groupList(nav: NavData): NavGroup[] {
   const groups = [...(nav.groups ?? [])];
-  if (!groups.some(group => group.id === UNGROUPED_ID)) {
+  const ids = new Set(groups.map(group => group.id));
+  if (!ids.has(UNGROUPED_ID) && nav.items.some(item => !item.groupId || !ids.has(item.groupId))) {
     groups.unshift({ id: UNGROUPED_ID, name: UNGROUPED_NAME });
   }
   return groups;
@@ -15,21 +16,32 @@ export function siteGroup(nav: NavData, item: NavItem): string {
     ? item.groupId : UNGROUPED_ID;
 }
 
-export function addGroup(nav: NavData, name: string): NavData {
-  name = name.trim();
-  if (!name || name.length > LIMITS.nameLength) return nav;
-  const groups = groupList(nav);
+function freshGroupId(groups: NavGroup[]): string {
   const used = new Set(groups.map(group => group.id));
   let id = uid('group');
   while (used.has(id)) id = uid('group');
+  return id;
+}
+
+export function addGroup(nav: NavData, name: string): NavData {
+  name = name.trim();
+  const groups = groupList(nav);
+  if (!name || name.length > LIMITS.nameLength || groups.some(group => group.name === name)) return nav;
+  const id = name === UNGROUPED_NAME ? UNGROUPED_ID : freshGroupId(groups);
   return { ...nav, groups: [...groups, { id, name }] };
 }
 
 export function renameGroup(nav: NavData, id: string, name: string): NavData {
   name = name.trim();
-  const group = nav.groups?.find(entry => entry.id === id);
-  if (!group || id === UNGROUPED_ID || !name || name.length > LIMITS.nameLength || group.name === name) return nav;
-  return { ...nav, groups: nav.groups!.map(entry => entry.id === id ? { ...entry, name } : entry) };
+  const groups = groupList(nav);
+  if (!groups.some(group => group.id === id) || !name || name.length > LIMITS.nameLength || groups.some(group => group.name === name)) return nav;
+  // “未分组”的名称和 ID 在存储格式中成对出现，跨此边界改名时同时迁移成员。
+  const nextId = name === UNGROUPED_NAME ? UNGROUPED_ID : id === UNGROUPED_ID ? freshGroupId(groups) : id;
+  return {
+    ...nav,
+    groups: groups.map(group => group.id === id ? { id: nextId, name } : group),
+    items: nextId === id ? nav.items : nav.items.map(item => siteGroup(nav, item) === id ? assignGroup(item, nextId) : item),
+  };
 }
 
 function assignGroup(item: NavItem, id: string): NavItem {
@@ -39,13 +51,18 @@ function assignGroup(item: NavItem, id: string): NavItem {
   return next;
 }
 
-export function deleteGroup(nav: NavData, id: string): NavData {
-  if (id === UNGROUPED_ID || !nav.groups?.some(group => group.id === id)) return nav;
-  return {
-    ...nav,
-    groups: nav.groups.filter(group => group.id !== id),
-    items: nav.items.map(item => item.groupId === id ? assignGroup(item, UNGROUPED_ID) : item),
-  };
+export function deleteGroup(nav: NavData, id: string, mode: 'keep' | 'delete'): NavData {
+  const groups = groupList(nav);
+  if (!groups.some(group => group.id === id)) return nav;
+  const remaining = groups.filter(group => group.id !== id);
+  if (id === UNGROUPED_ID) {
+    const remainingIds = new Set(remaining.map(group => group.id));
+    return { ...nav, groups: remaining, items: nav.items.filter(item => item.groupId && remainingIds.has(item.groupId)) };
+  }
+  if (mode === 'delete') return { ...nav, groups: remaining, items: nav.items.filter(item => item.groupId !== id) };
+  if (!nav.items.some(item => item.groupId === id)) return { ...nav, groups: remaining };
+  if (!remaining.some(group => group.id === UNGROUPED_ID)) remaining.unshift({ id: UNGROUPED_ID, name: UNGROUPED_NAME });
+  return { ...nav, groups: remaining, items: nav.items.map(item => item.groupId === id ? assignGroup(item, UNGROUPED_ID) : item) };
 }
 
 /** beforeId 为 null 时移至末尾；过期的拖放目标不触发写入。 */
@@ -61,7 +78,7 @@ export function moveGroup(nav: NavData, id: string, beforeId: string | null): Na
 
 /** 站点在组内的顺序是 items 的子序列；只移动指定站点，不重排其他组。 */
 export function moveSite(nav: NavData, id: string, targetGroupId: string, beforeSiteId: string | null): NavData {
-  if (targetGroupId !== UNGROUPED_ID && !nav.groups?.some(group => group.id === targetGroupId)) return nav;
+  if (!groupList(nav).some(group => group.id === targetGroupId)) return nav;
   const from = nav.items.findIndex(item => item.id === id);
   if (from < 0 || id === beforeSiteId) return nav;
   const to = beforeSiteId === null ? nav.items.length : nav.items.findIndex(item => item.id === beforeSiteId);

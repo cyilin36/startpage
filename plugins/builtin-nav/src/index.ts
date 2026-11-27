@@ -4,9 +4,9 @@ import { createIconNode, el, ensurePositioned, injectStyles, makeButton, safeLoc
 import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY } from '../../_shared/nav-search';
 import { buildNavCards, createNavItem, navWriteErrorMessage, normalizeViewConfig, readEnvOverride, readonlyBannerText, removeNavItem, updateNavItem, validateItemDraft, viewCssVars, writeEnvOverride } from './model';
 import type { NavCardModel, NavMode } from './model';
-import { addGroup, deleteGroup, groupList, moveGroup, moveSite, renameGroup } from './groups';
+import { addGroup, deleteGroup, groupList, moveGroup, moveSite, renameGroup, siteGroup } from './groups';
 import { openSiteDialog, type SiteDialogValues } from './site-dialog';
-import { openGroupDialog } from './group-dialog';
+import { openGroupDialog, openGroupRemovalDialog } from './group-dialog';
 import { bindNavDrag, type NavDrop } from './nav-drag';
 import { NAV_STYLES } from './nav-style';
 import { navSettings } from './view-settings';
@@ -157,6 +157,11 @@ class NavPlugin {
       this.searchText.set(item.id, [item.name, ...Object.values(item.urls)].join('\n').toLowerCase());
     });
     this.groups.replaceChildren(...list.map((group, i) => this.group(group, i, list, byGroup.get(group.id)!, view.columns, nav)));
+    if (!list.length && this.writable) {
+      const tools = el('div', 'group-tools');
+      tools.append(this.editToggle());
+      this.groups.append(tools);
+    }
     if (this.editing) {
       const add = makeButton('', 'add-group');
       add.append(svgIcon('plus'), el('span', '', '新增分组'));
@@ -167,6 +172,14 @@ class NavPlugin {
     this.filterSites();
     if (key && !this.dialog) this.focus(key);
     this.report();
+  }
+
+  private editToggle(): HTMLButtonElement {
+    const edit = iconButton(this.editing ? '完成编辑' : '编辑导航', this.editing ? 'check' : 'edit', 'group-action edit-toggle');
+    edit.setAttribute('aria-pressed', String(this.editing));
+    edit.dataset.focus = 'edit-toggle';
+    edit.onclick = () => this.toggleEdit();
+    return edit;
   }
 
   private filterSites(): void {
@@ -205,19 +218,17 @@ class NavPlugin {
     }
     header.append(el('h2', 'group-title', group.name));
     const tools = el('div', 'group-tools');
-    if (this.editing && group.id !== UNGROUPED_ID) {
+    if (this.editing) {
       const manage = iconButton(`编辑分组「${group.name}」`, 'edit', 'group-action');
       manage.dataset.focus = `manage:${group.id}`;
       manage.onclick = () => this.editGroup(group);
-      tools.append(manage);
+      const remove = iconButton(`删除分组「${group.name}」`, 'trash', 'group-action');
+      remove.dataset.focus = `delete:${group.id}`;
+      if (group.id === UNGROUPED_ID) remove.title = '直接删除「未分组」及其中的所有站点';
+      remove.onclick = () => this.requestGroupRemoval(group);
+      tools.append(manage, remove);
     }
-    if (index === 0 && this.writable) {
-      const edit = iconButton(this.editing ? '完成编辑' : '编辑导航', this.editing ? 'check' : 'edit', 'group-action edit-toggle');
-      edit.setAttribute('aria-pressed', String(this.editing));
-      edit.dataset.focus = 'edit-toggle';
-      edit.onclick = () => this.toggleEdit();
-      tools.append(edit);
-    }
+    if (index === 0 && this.writable) tools.append(this.editToggle());
     header.append(tools);
     const grid = el('div', 'nav-grid');
     grid.dataset.cols = String(columns);
@@ -279,8 +290,33 @@ class NavPlugin {
     const error = await this.commit(next);
     if (error) this.ctx.toast(error, 'warn');
   }
+  private requestGroupRemoval(group: NavGroup): void {
+    if (!this.canEdit || this.saving || this.dialog) return;
+    const initial = this.ctx.data.nav.read();
+    if (groupList(initial).find(g => g.id === group.id)?.name !== group.name) {
+      this.ctx.toast('此分组已变更，请重新打开。', 'warn');
+      return;
+    }
+    if (group.id === UNGROUPED_ID) {
+      void this.commit(deleteGroup(initial, group.id, 'delete')).then(error => { if (error) this.ctx.toast(error, 'warn'); });
+      return;
+    }
+    const memberIds = (nav: NavData) => nav.items.filter(item => siteGroup(nav, item) === group.id).map(item => item.id);
+    const expected = new Set(memberIds(initial));
+    this.dialog = openGroupRemovalDialog(this.root, {
+      name: group.name, count: expected.size,
+      onRemove: async mode => {
+        const nav = this.ctx.data.nav.read();
+        const ids = memberIds(nav);
+        if (groupList(nav).find(g => g.id === group.id)?.name !== group.name ||
+            ids.length !== expected.size || ids.some(id => !expected.has(id))) return '分组或组内站点已变更，请取消后重新确认。';
+        return this.commit(deleteGroup(nav, group.id, mode));
+      },
+      onClose: () => { this.dialog = undefined; if (!this.destroyed) this.focus(`delete:${group.id}`); },
+    });
+  }
   private editGroup(group?: NavGroup): void {
-    if (!this.canEdit || this.dialog || this.saving || group?.id === UNGROUPED_ID) return;
+    if (!this.canEdit || this.dialog || this.saving) return;
     this.dialog = openGroupDialog(this.root, {
       name:group?.name,
       save: async name => {
@@ -290,7 +326,10 @@ class NavPlugin {
         if (list.some(g => g.id !== group?.id && g.name === name)) return '此分组名称已存在。';
         return this.commit(group ? renameGroup(nav, group.id, name) : addGroup(nav, name));
       },
-      remove:group ? () => this.commit(deleteGroup(this.ctx.data.nav.read(), group.id)) : undefined,
+      onRemove: group ? () => {
+        this.dialog?.close();
+        this.requestGroupRemoval(group);
+      } : undefined,
       onClose:() => { this.dialog = undefined; if (!this.destroyed) this.focus(group ? `manage:${group.id}` : 'add-group'); },
     });
   }

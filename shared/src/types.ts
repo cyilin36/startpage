@@ -315,7 +315,7 @@ export interface NavEnv {
   label: string;
 }
 
-/** 保留分组：即使旧数据没有保存该条目，未分组也始终存在。 */
+/** 未分组的保留 ID；旧站点可通过省略 groupId 隐式归入此组。 */
 export const UNGROUPED_ID = 'ungrouped';
 export const UNGROUPED_NAME = '未分组';
 
