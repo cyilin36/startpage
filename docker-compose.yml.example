@@ -1,0 +1,14 @@
+# 重命名为 docker-compose.yml 后运行：docker compose up -d
+name: startpage
+services:
+  startpage:
+    image: ghcr.io/cyilin36/startpage:latest
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      # 对外开放前请设置访问密码。
+      STARTPAGE_PASSWORD: ""

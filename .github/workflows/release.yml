@@ -125,6 +125,8 @@ jobs:
           DIGEST: ${{ steps.container.outputs.digest }}
         run: |
           sha256sum --check SHA256SUMS
-          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$VERSION" "${flags[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$VERSION" --generate-notes --notes "Container: \`$IMAGE@$DIGEST\`" \
             "startpage-${VERSION}-linux-x64.tar.gz" SHA256SUMS

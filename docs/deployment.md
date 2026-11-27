@@ -28,7 +28,8 @@ docker run -d \
 ### Docker Compose
 
 ```bash
-docker compose up -d --build
+cp -n docker-compose.yml.example docker-compose.yml
+docker compose up -d
 ```
 
 `docker-compose.yml` 将服务发布到宿主机端口 `8787`，并将数据目录挂载到 `./data`。

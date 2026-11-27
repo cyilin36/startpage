@@ -3,7 +3,7 @@
  */
 
 export const APP_NAME = '起始页';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '1.0.0-rc1';
 
 /** 服务端 API 前缀。 */
 export const API_PREFIX = '/api';

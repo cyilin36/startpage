@@ -43,7 +43,7 @@
 
 ```json
 {
-  "meta": { "schemaVersion": 1, "updatedAt": "…", "version": "0.1.0" },
+  "meta": { "schemaVersion": 1, "updatedAt": "…", "version": "1.0.0-rc1" },
   "plugins": [{ "id": "builtin-background", "enabled": true, "source": "builtin", "entry": "/plugins/builtin-background.js" }],
   "settings": {
     "version": 1,
