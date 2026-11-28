@@ -43,7 +43,6 @@ export const DEFAULT_SEARCH_HEADER = {
 
 export const DEFAULT_SEARCH_COLORS = {
   textColor: '#ffffff',
-  borderColor: '#ffffffad',
   backgroundColor: '#19171d75',
 };
 
@@ -105,7 +104,6 @@ export function normalizeSearchConfig(raw: unknown): SearchConfig {
     showSeconds: typeof source.showSeconds === 'boolean' ? source.showSeconds : defaults.showSeconds,
     showDate: typeof source.showDate === 'boolean' ? source.showDate : defaults.showDate,
     textColor: normalizeColor(source.textColor, defaults.textColor),
-    borderColor: normalizeColor(source.borderColor, defaults.borderColor),
     backgroundColor: normalizeColor(source.backgroundColor, defaults.backgroundColor),
   };
 }

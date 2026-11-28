@@ -117,13 +117,18 @@ const manifest: PluginManifest = {
         title: '搜索框外观',
         fields: [
           { key: 'search.textColor', type: 'color', label: '文本颜色', default: DEFAULT_SEARCH_COLORS.textColor },
-          { key: 'search.borderColor', type: 'color', label: '边框颜色', default: DEFAULT_SEARCH_COLORS.borderColor },
           { key: 'search.backgroundColor', type: 'color', label: '背景颜色', default: DEFAULT_SEARCH_COLORS.backgroundColor },
         ],
       },
     ],
   },
 };
+
+const searchBarHighlight = `
+  box-shadow: 0 0 14px 4px rgb(64 57 76 / 42%);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+`;
 
 const STYLES = `
 ${SEARCH_LAYOUT}
@@ -183,14 +188,17 @@ ${SEARCH_LAYOUT}
   align-items: center;
   overflow: hidden;
   --button-highlight: color-mix(in srgb, currentColor 12%, transparent);
-  border: 1px solid var(--search-border);
+  border: 0;
   border-radius: 16px;
   background-color: var(--search-background);
   color: var(--search-text);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
 }
-.search-card:focus-within { outline: 1px solid var(--search-border); }
+.search-card:focus-within { ${searchBarHighlight} }
+@media (forced-colors: active) {
+  .search-card:focus-within { outline: 2px solid Highlight; }
+}
 .search-input {
   flex: 1;
   min-width: 0;
@@ -221,6 +229,7 @@ ${SEARCH_LAYOUT}
 .search-clear { width: 32px; }
 .search-clear .icon, .search-clear svg { display: block; width: 16px; height: 16px; }
 @media (hover: hover) {
+  .search-card:hover { ${searchBarHighlight} }
   .search-card button:hover { background: var(--button-highlight); }
 }
 .search-engine[aria-expanded="true"], .search-engine:active, .search-submit:active { background: var(--button-highlight); }
@@ -454,7 +463,6 @@ class SearchPlugin {
     if (!this.refs) return;
     this.refs.header.update(this.config);
     this.refs.wrap.style.setProperty('--search-text', this.config.textColor);
-    this.refs.card.style.setProperty('--search-border', this.config.borderColor);
     this.refs.card.style.setProperty('--search-background', this.config.backgroundColor);
     this.refs.input.placeholder = this.config.placeholder;
     const selected = selectedSearchEngine(this.config);

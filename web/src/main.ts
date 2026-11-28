@@ -25,7 +25,12 @@ async function main(): Promise<void> {
   host.subscribe(({ phase }) => {
     if (phase === 'ready' || phase === 'fatal') void ensureSystemLayer();
   });
-  window.addEventListener('pagehide', () => { disposed = true; host.destroy(); }, { once: true });
+  window.addEventListener('pagehide', (event) => {
+    // 进入前进/后退缓存时保留插件，返回时浏览器会恢复同一页面。
+    if (event.persisted) return;
+    disposed = true;
+    host.destroy();
+  });
   try {
     await host.init();
     if (!disposed && host.getState().phase !== 'auth-required') await host.start();
