@@ -6,7 +6,11 @@ ${SEARCH_LAYOUT}
 .nav [hidden] { display:none !important; }
 .nav button, .nav summary { cursor:pointer; font:inherit; color:inherit; }
 .nav button:focus-visible, .nav summary:focus-visible { outline:2px solid var(--sp-accent,#3370ff); outline-offset:2px; }
-.nav-scroll { position:absolute; inset:calc(var(--search-card-top) + var(--search-card-height) + 16px) 0 0; overflow-y:auto; scrollbar-width:thin; }
+.nav-scroll {
+  position:absolute; inset:calc(var(--search-card-top) + var(--search-card-height) + 16px) 0 0;
+  overflow-y:auto; pointer-events:auto; touch-action:pan-y pinch-zoom; scrollbar-width:none;
+}
+.nav-scroll::-webkit-scrollbar { display:none; }
 .nav-main { box-sizing:border-box; width:min(100%,1120px); margin:auto; padding:4px clamp(16px,4vw,40px) 100px; display:grid; justify-items:stretch; gap:16px; }
 .readonly-banner { justify-self:center; max-width:100%; margin:0; font-size:13px; background:var(--sp-card-bg,#fff); padding:8px 12px; border-radius:8px; }
 .nav-groups { min-width:0; display:grid; gap:24px; pointer-events:auto; }
