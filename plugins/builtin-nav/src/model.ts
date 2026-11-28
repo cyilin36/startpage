@@ -8,6 +8,7 @@ import {
   cloneNavData,
   ENV_OVERRIDE_STORAGE_KEY,
   findBuiltin,
+  isNavOpenMode,
   isSafeHref,
   LIMITS,
   nextEnvId,
@@ -18,7 +19,7 @@ import {
   resolveIcon,
   trimTo,
 } from '@shared';
-import type { NavData, NavItem, NavWriteResult, ResolvedIcon } from '@shared';
+import type { NavData, NavItem, NavOpenMode, NavWriteResult, ResolvedIcon } from '@shared';
 import type { StorageLike } from '../../_shared/dom';
 
 export type { StorageLike };
@@ -55,6 +56,7 @@ export function clamp(value: number, min: number, max: number): number {
 /* ------------------------------------------------------------------ */
 
 export interface ViewConfig {
+  openMode: NavOpenMode;
   /** 是否显示站点名称。 */
   showNames: boolean;
   /** 图标尺寸（px）。 */
@@ -72,6 +74,7 @@ export const COLUMN_OPTIONS: readonly number[] = [0, 2, 3, 4, 5, 6];
 
 export function createDefaultViewConfig(): ViewConfig {
   return {
+    openMode: 'current',
     showNames: true, iconSize: 44, columns: 0, showEnvTabs: true,
     groupTitleColor: '#ffffff', cardBackground: '#19171d75', siteTextColor: '#ffffff',
   };
@@ -82,6 +85,7 @@ export function normalizeViewConfig(raw: unknown): ViewConfig {
   const source = asRecord(raw);
   const columns = Math.round(asNumber(source.columns, defaults.columns));
   return {
+    openMode: isNavOpenMode(source.openMode) ? source.openMode : defaults.openMode,
     showNames: asBoolean(source.showNames, defaults.showNames),
     iconSize: Math.round(clamp(asNumber(source.iconSize, defaults.iconSize), 24, 72)),
     columns: COLUMN_OPTIONS.includes(columns) ? columns : defaults.columns,
@@ -114,6 +118,7 @@ export interface NavItemDraft {
   name: string;
   icon: string;
   cardColor?: string;
+  openMode?: NavOpenMode | 'inherit';
   urls: Record<string, string>;
 }
 
@@ -142,6 +147,9 @@ export function validateItemDraft(draft: Partial<NavItemDraft>): string[] {
   if (draft.cardColor !== undefined && draft.cardColor !== '' && !normalizeCardColor(draft.cardColor)) {
     errors.push('卡片颜色必须是 #RRGGBB 或 #RRGGBBAA');
   }
+  if (draft.openMode !== undefined && draft.openMode !== 'inherit' && !isNavOpenMode(draft.openMode)) {
+    errors.push('站点打开方式无效');
+  }
   for (const [envId, rawUrl] of Object.entries(draft.urls ?? {})) {
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (!url) continue;
@@ -160,6 +168,7 @@ export function createNavItem(
   const cardColor = normalizeCardColor(draft.cardColor);
   const item: NavItem = {
     ...(cardColor ? { cardColor } : {}),
+    ...(isNavOpenMode(draft.openMode) ? { openMode: draft.openMode } : {}),
     id: nextNavItemId(next.items),
     name: trimTo(draft.name, LIMITS.nameLength) || '未命名站点',
     icon: normalizeNavIcon(draft.icon),
@@ -182,6 +191,8 @@ export function updateNavItem(nav: NavData, itemId: string, draft: NavItemDraft)
     if (color) item.cardColor = color;
     else if (draft.cardColor === '') delete item.cardColor;
   }
+  if (draft.openMode === 'inherit') delete item.openMode;
+  else if (isNavOpenMode(draft.openMode)) item.openMode = draft.openMode;
   item.urls = sanitizeUrls({ ...item.urls, ...draft.urls });
   return next;
 }
@@ -242,6 +253,7 @@ export interface NavCardModel {
   name: string;
   icon: ResolvedIcon;
   cardColor?: string;
+  openMode: NavOpenMode;
   /** 始终显示保存的默认网址，不受环境切换或回退影响。 */
   defaultUrl: string;
   /** 当前展示环境下可用的地址，空串表示不可点击。 */
@@ -252,7 +264,11 @@ export interface NavCardModel {
 }
 
 /** 生成导航卡片视图模型：环境回退与图标降级都在此处完成。 */
-export function buildNavCards(nav: NavData, displayEnv: NavMode): NavCardModel[] {
+export function buildNavCards(
+  nav: NavData,
+  displayEnv: NavMode,
+  defaultOpenMode: NavOpenMode = 'current',
+): NavCardModel[] {
   const other = displayEnv === 'lan' ? 'default' : 'lan';
   return nav.items.map((item) => {
     const fallbackEnv = !item.urls[displayEnv] && item.urls[other] ? other : null;
@@ -262,6 +278,7 @@ export function buildNavCards(nav: NavData, displayEnv: NavMode): NavCardModel[]
       name: item.name,
       icon: resolveIcon(item.icon, item.name),
       defaultUrl: item.urls.default ?? '',
+      openMode: item.openMode ?? defaultOpenMode,
       ...(item.cardColor ? { cardColor: item.cardColor } : {}),
       url,
       available: Boolean(url),
@@ -288,6 +305,7 @@ export function draftFromItem(item: NavItem | undefined): NavItemDraft {
     name: item?.name ?? '',
     icon: item?.icon ?? '',
     ...(item?.cardColor ? { cardColor: item.cardColor } : {}),
+    ...(item?.openMode ? { openMode: item.openMode } : {}),
     urls: { ...(item?.urls ?? {}) },
   };
 }

@@ -19,15 +19,15 @@ const manifest: PluginManifest = {
 const MODES = { default: { label: '默认网址', icon: 'globe' }, lan: { label: '内网网址', icon: 'network' } } as const;
 
 function siteValues(item: NavItem): SiteDialogValues {
-  return { name: item.name, icon: item.icon, defaultUrl: item.urls.default ?? '', lanUrl: item.urls.lan ?? '', color: item.cardColor ?? '' };
+  return { name: item.name, icon: item.icon, defaultUrl: item.urls.default ?? '', lanUrl: item.urls.lan ?? '', color: item.cardColor ?? '', openMode: item.openMode ?? 'inherit' };
 }
-const fieldLabels = { name: '站点名称', icon: '图标', defaultUrl: '默认地址', lanUrl: '内网地址', color: '卡片背景色' } satisfies Record<keyof SiteDialogValues, string>;
+const fieldLabels = { name: '站点名称', icon: '图标', defaultUrl: '默认地址', lanUrl: '内网地址', color: '卡片背景色', openMode: '打开方式' } satisfies Record<keyof SiteDialogValues, string>;
 function mergeEdit(base: SiteDialogValues, draft: SiteDialogValues, latest: SiteDialogValues): SiteDialogValues | string {
   const merged = { ...latest };
   for (const key of Object.keys(fieldLabels) as (keyof SiteDialogValues)[]) {
     if (draft[key] === base[key]) continue;
     if (latest[key] !== base[key] && latest[key] !== draft[key]) return `「${fieldLabels[key]}」已被其他操作修改。请取消并重新打开站点，核对后再保存。`;
-    merged[key] = draft[key];
+    Object.assign(merged, { [key]: draft[key] });
   }
   return merged;
 }
@@ -156,7 +156,7 @@ class NavPlugin {
     const key = focused?.dataset.focus;
     const list = groupList(nav);
     const byGroup = new Map(list.map(group => [group.id, [] as NavCardModel[]]));
-    const cards = buildNavCards(nav, active);
+    const cards = buildNavCards(nav, active, view.openMode);
     this.searchText.clear();
     nav.items.forEach((item, i) => {
       const groupId = byGroup.has(item.groupId ?? '') ? item.groupId! : UNGROUPED_ID;
@@ -240,8 +240,9 @@ class NavPlugin {
       open.title = this.editing ? `编辑${card.name}` : card.fallbackEnv ? `使用「${navEnvLabel(nav, card.fallbackEnv)}」的网址：${card.url}` : card.url;
       open.onclick = () => {
         if (this.editing) return this.openEditor(group.id, card.id);
-        if (card.available) window.open(card.url, '_blank', 'noopener,noreferrer');
-        else this.ctx.toast('该站点没有可用网址', 'warn');
+        if (!card.available) return this.ctx.toast('该站点没有可用网址', 'warn');
+        if (card.openMode === 'new-tab') window.open(card.url, '_blank', 'noopener,noreferrer');
+        else window.location.assign(card.url);
       };
       slot.append(open);
       if (this.editing) {
@@ -344,7 +345,7 @@ class NavPlugin {
           if (typeof merged === 'string') return merged;
           values = merged;
         }
-        const draft = { icon: values.icon, name: values.name, cardColor: values.color, urls: { default: values.defaultUrl, lan: values.lanUrl } };
+        const draft = { icon: values.icon, name: values.name, cardColor: values.color, openMode: values.openMode, urls: { default: values.defaultUrl, lan: values.lanUrl } };
         const errors = validateItemDraft(draft);
         if (errors.length) return errors.join('；');
         if (id) return this.commit(updateNavItem(current, id, draft));

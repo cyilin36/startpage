@@ -325,6 +325,8 @@ export interface NavGroup {
   name: string;
 }
 
+export type NavOpenMode = 'current' | 'new-tab';
+
 /** 导航站点。`icon` 为自由字符串，核心仅透传。 */
 export interface NavItem {
   id: string;
@@ -333,6 +335,8 @@ export interface NavItem {
   icon: string;
   /** 可选卡片颜色（#RRGGBB 或 #RRGGBBAA）；未设置时跟随主题。 */
   cardColor?: string;
+  /** 省略时继承导航插件的默认打开方式。 */
+  openMode?: NavOpenMode;
   /** 环境 ID -> 网址。 */
   urls: Record<string, string>;
 }

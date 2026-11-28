@@ -1,9 +1,13 @@
 import { LIMITS } from './constants';
-import type { NavData, NavEnv, NavGroup, NavItem } from './types';
+import type { NavData, NavEnv, NavGroup, NavItem, NavOpenMode } from './types';
 import { NAV_SCHEMA_VERSION, UNGROUPED_ID, UNGROUPED_NAME } from './types';
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isNavOpenMode(value: unknown): value is NavOpenMode {
+  return value === 'current' || value === 'new-tab';
 }
 
 /** 允许作为导航地址的协议：仅 http 与 https，杜绝 javascript: 等注入。 */
@@ -165,6 +169,7 @@ function normalizeItems(raw: unknown, groupIds: ReadonlySet<string>): NavItem[] 
       id,
       ...(groupId !== UNGROUPED_ID && groupIds.has(groupId) ? { groupId } : {}),
       ...(cardColor ? { cardColor } : {}),
+      ...(isNavOpenMode(entry.openMode) ? { openMode: entry.openMode } : {}),
       name: trimTo(entry.name, LIMITS.nameLength) || '未命名站点',
       icon: normalizeNavIcon(entry.icon),
       urls,
@@ -258,6 +263,9 @@ export function validateNavData(raw: unknown): NavValidationResult {
       }
       if (item.cardColor !== undefined && !normalizeCardColor(item.cardColor)) {
         errors.push(`items[${index}].cardColor 必须是 #RRGGBB 或 #RRGGBBAA 颜色`);
+      }
+      if (item.openMode !== undefined && !isNavOpenMode(item.openMode)) {
+        errors.push(`items[${index}].openMode 必须是 current 或 new-tab`);
       }
       if (!isPlainObject(item.urls)) {
         errors.push(`items[${index}].urls 必须是对象`);

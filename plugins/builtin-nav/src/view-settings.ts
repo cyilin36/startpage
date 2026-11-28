@@ -8,6 +8,10 @@ export const navSettings: PluginSettingsSchema = {
   sections: [{
     id: 'view', title: '导航视图', description: '调整导航卡片的显示方式。',
     fields: [
+      { key: 'view.openMode', type: 'select', label: '默认打开方式', default: defaults.openMode, options: [
+        { value: 'current', label: '当前标签页' },
+        { value: 'new-tab', label: '新标签页' },
+      ] },
       { key: 'view.showNames', type: 'boolean', label: '显示站点名称', default: defaults.showNames },
       { key: 'view.iconSize', type: 'range', label: '图标尺寸（px）', min: 24, max: 72, step: 2, default: defaults.iconSize },
       { key: 'view.columns', type: 'select', label: '每行列数', default: String(defaults.columns), options: COLUMN_OPTIONS.map(n => ({ value: String(n), label: n ? `${n} 列` : '自适应' })) },

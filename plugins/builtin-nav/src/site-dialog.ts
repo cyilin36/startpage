@@ -1,4 +1,4 @@
-import { isSafeHref, LIMITS } from '@shared';
+import { isNavOpenMode, isSafeHref, LIMITS, type NavOpenMode } from '@shared';
 import { createColorPicker } from '../../_shared/color-picker';
 import { COLOR_PICKER_STYLES } from '../../_shared/color-picker-style';
 import { el, makeButton, svgIcon } from '../../_shared/dom';
@@ -9,6 +9,7 @@ export interface SiteDialogValues {
   name: string;
   defaultUrl: string;
   lanUrl: string;
+  openMode: NavOpenMode | 'inherit';
   /** 空串跟随主题；其余值为 #rrggbb 或 #rrggbbaa。 */
   color: string;
 }
@@ -68,6 +69,15 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
   body.append(icon.node, addresses);
   const defaultUrl = field('defaultUrl', '默认地址', 'url', 'https://example.com');
   const lanUrl = field('lanUrl', '内网地址', 'url', 'http://192.168.1.1');
+  const modeLabel = el('label', 'site-dialog-field', '打开方式');
+  const mode = el('select', 'site-dialog-input');
+  mode.name = 'openMode';
+  for (const [value, label] of [['inherit', '跟随插件设置'], ['current', '当前页面'], ['new-tab', '新标签页']]) {
+    mode.add(new Option(label, value));
+  }
+  mode.value = initial?.openMode ?? 'inherit';
+  modeLabel.append(mode);
+  body.append(modeLabel);
   const colors = el('div', 'site-dialog-colors');
   const colorLabel = el('label', '', '卡片背景色');
   colorLabel.htmlFor = `${prefix}-color`;
@@ -165,7 +175,7 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
     event.preventDefault();
     if (busy || icon.blocked()) return;
     clearError();
-    const values = { icon: icon.read(), name: name.value.trim(), defaultUrl: defaultUrl.value.trim(), lanUrl: lanUrl.value.trim(), color: picker.read() };
+    const values: SiteDialogValues = { icon: icon.read(), name: name.value.trim(), defaultUrl: defaultUrl.value.trim(), lanUrl: lanUrl.value.trim(), color: picker.read(), openMode: isNavOpenMode(mode.value) ? mode.value : 'inherit' };
     if (!values.name) return showError('站点名称不能为空。', name);
     if (values.name.length > LIMITS.nameLength) return showError(`站点名称最多 ${LIMITS.nameLength} 个字符。`, name);
     for (const [input, label] of [[defaultUrl, '默认地址'], [lanUrl, '内网地址']] as const) {
