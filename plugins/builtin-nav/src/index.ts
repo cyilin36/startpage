@@ -47,7 +47,8 @@ class NavPlugin {
   private readonly searchText = new Map<string, string>();
   private query = '';
   private readonly banner = el('p', 'readonly-banner');
-  private readonly toggle = makeButton('', 'mode-picker mode-toggle');
+  private readonly toggle = makeButton('', 'nav-fab mode-picker mode-toggle');
+  private readonly editToggle = makeButton('', 'nav-fab edit-toggle');
   private readonly storage = safeLocalStorage();
   private override: NavMode | null;
   private unsub?: () => void;
@@ -81,7 +82,8 @@ class NavPlugin {
       writeEnvOverride(this.storage, this.override);
       this.render();
     });
-    this.root.append(scroll, this.toggle);
+    this.editToggle.onclick = () => this.toggleEdit();
+    this.root.append(this.editToggle, scroll, this.toggle);
     this.container.append(this.root);
     this.unbindDrag = bindNavDrag(this.root, () => this.canEdit && !this.saving && !this.dialog, move => { void this.drop(move); });
     this.root.addEventListener('keydown', event => {
@@ -121,11 +123,11 @@ class NavPlugin {
     if (!this.writable || this.dialog || this.saving) return;
     this.editing = !this.editing;
     this.render();
-    this.groups.querySelector<HTMLButtonElement>('.edit-toggle')?.focus({ preventScroll: true });
+    this.editToggle.focus({ preventScroll: true });
   }
   private focus(key?: string): void {
     const target = key && Array.from(this.groups.querySelectorAll<HTMLElement>('[data-focus]')).find(node => node.dataset.focus === key);
-    (target || this.groups.querySelector<HTMLElement>('.edit-toggle'))?.focus({ preventScroll: true });
+    (target || this.editToggle).focus({ preventScroll: true });
   }
 
   private render(): void {
@@ -143,6 +145,11 @@ class NavPlugin {
     this.toggle.setAttribute('aria-label', this.toggle.title);
     if (!this.writable) this.editing = false;
     this.root.classList.toggle('is-editing', this.editing);
+    this.editToggle.hidden = !this.writable;
+    this.editToggle.title = this.editing ? '完成编辑' : '编辑导航';
+    this.editToggle.setAttribute('aria-label', this.editToggle.title);
+    this.editToggle.setAttribute('aria-pressed', String(this.editing));
+    this.editToggle.replaceChildren(svgIcon(this.editing ? 'check' : 'edit'));
     this.banner.hidden = this.writable;
     this.banner.textContent = this.writable ? '' : readonlyBannerText(this.ctx.data.nav.getWriteLockHolder());
     const focused = (this.root.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null;
@@ -157,11 +164,6 @@ class NavPlugin {
       this.searchText.set(item.id, [item.name, ...Object.values(item.urls)].join('\n').toLowerCase());
     });
     this.groups.replaceChildren(...list.map((group, i) => this.group(group, i, list, byGroup.get(group.id)!, view.columns, nav)));
-    if (!list.length && this.writable) {
-      const tools = el('div', 'group-tools');
-      tools.append(this.editToggle());
-      this.groups.append(tools);
-    }
     if (this.editing) {
       const add = makeButton('', 'add-group');
       add.append(svgIcon('plus'), el('span', '', '新增分组'));
@@ -172,14 +174,6 @@ class NavPlugin {
     this.filterSites();
     if (key && !this.dialog) this.focus(key);
     this.report();
-  }
-
-  private editToggle(): HTMLButtonElement {
-    const edit = iconButton(this.editing ? '完成编辑' : '编辑导航', this.editing ? 'check' : 'edit', 'group-action edit-toggle');
-    edit.setAttribute('aria-pressed', String(this.editing));
-    edit.dataset.focus = 'edit-toggle';
-    edit.onclick = () => this.toggleEdit();
-    return edit;
   }
 
   private filterSites(): void {
@@ -228,7 +222,6 @@ class NavPlugin {
       remove.onclick = () => this.requestGroupRemoval(group);
       tools.append(manage, remove);
     }
-    if (index === 0 && this.writable) tools.append(this.editToggle());
     header.append(tools);
     const grid = el('div', 'nav-grid');
     grid.dataset.cols = String(columns);

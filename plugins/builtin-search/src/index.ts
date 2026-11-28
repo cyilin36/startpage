@@ -18,7 +18,7 @@ import {
   svgIcon,
 } from '../../_shared/dom';
 import type { Overlay } from '../../_shared/dom';
-import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY } from '../../_shared/nav-search';
+import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY, SEARCH_LAYOUT } from '../../_shared/nav-search';
 import { createSearchHeader } from './header';
 import { engineIcon } from './icons';
 import {
@@ -126,6 +126,7 @@ const manifest: PluginManifest = {
 };
 
 const STYLES = `
+${SEARCH_LAYOUT}
 .search-root {
   position: absolute;
   inset: 0;
@@ -138,9 +139,7 @@ const STYLES = `
 .search-root * { box-sizing: border-box; }
 .search-wrap {
   position: absolute;
-  --card-top: clamp(140px, 30vh, 340px);
-  --card-height: 46px;
-  bottom: calc(100% - var(--card-top) - var(--card-height));
+  bottom: calc(100% - var(--search-card-top) - var(--search-card-height));
   left: 0;
   right: 0;
   margin: 0 auto;
@@ -179,7 +178,7 @@ const STYLES = `
 .search-card {
   pointer-events: auto;
   width: 100%;
-  height: var(--card-height);
+  height: var(--search-card-height);
   display: flex;
   align-items: center;
   overflow: hidden;
@@ -278,7 +277,7 @@ const STYLES = `
 .hidden { display: none !important; }
 [hidden] { display: none !important; }
 @media (max-width: 560px) {
-  .search-wrap { --card-top: clamp(96px, 20vh, 190px); width: calc(100% - 24px); }
+  .search-wrap { width: calc(100% - 24px); }
   .search-wrap { gap: 8px; }
   .search-name { font-size: 28px; }
   .search-time { font-size: 16px; }
