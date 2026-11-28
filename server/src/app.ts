@@ -30,6 +30,7 @@ import {
   validateSettingsPackage,
 } from '@shared';
 import type {
+  AuthState,
   GlobalConfigPackage,
   ImportMode,
   NavData,
@@ -62,7 +63,7 @@ import { RepositoryManager } from './repository';
 import { DataStore } from './store';
 import { StaticHandler } from './static';
 import type { EmbeddedAssets } from './types';
-import { byteLength } from './util';
+import { byteLength, randomHex, sha256Hex } from './util';
 
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** 鉴权接口请求体上限：只承载密码，保持固定小体积，避免未鉴权请求占用内存。 */
@@ -80,6 +81,7 @@ interface AppDependencies {
   staticAssets: StaticHandler;
   repository: RepositoryManager;
   fetchImpl: typeof fetch;
+  navPreviewSalt: string;
   ready: Promise<void>;
 }
 
@@ -431,6 +433,10 @@ async function routeRequest(
   const url = new URL(rawUrl, 'http://localhost');
   const pathname = url.pathname;
   const token = extractSessionToken(req);
+  const withPreviewScope = (state: AuthState, session: string | null) =>
+    state.authenticated && url.searchParams.get('navPreview') === '1'
+      ? { ...state, navPreviewScope: sha256Hex(`${deps.navPreviewSalt}:${state.required ? session : 'public'}`) }
+      : state;
 
   if (!pathname.startsWith('/api')) {
     if (method !== 'GET' && method !== 'HEAD') methodNotAllowed(['GET', 'HEAD']);
@@ -455,7 +461,7 @@ async function routeRequest(
     const current = await auth.authState(token);
     sendJson(res, 200, current.required && !current.authenticated
       ? { ...current, loginPlugins: store.getLoginPlugins() }
-      : current);
+      : withPreviewScope(current, token));
     return;
   }
 
@@ -467,7 +473,7 @@ async function routeRequest(
     }
     const current = await auth.authState(token);
     if (!current.required) {
-      sendJson(res, 200, { ok: true, auth: current });
+      sendJson(res, 200, { ok: true, auth: withPreviewScope(current, null) });
       return;
     }
     const ip = getRequestIp(req, options.trustProxy);
@@ -486,7 +492,7 @@ async function routeRequest(
     sendJson(
       res,
       200,
-      { ok: true, auth: result.auth },
+      { ok: true, auth: withPreviewScope(result.auth, result.token) },
       result.token
         ? { 'Set-Cookie': buildSessionCookie(result.token, isSecureRequest(req, options.trustProxy)) }
         : {},
@@ -921,6 +927,7 @@ export function createApp(overrides: Partial<AppOptions> = {}): App {
     options,
     store,
     auth,
+    navPreviewSalt: randomHex(16),
     staticAssets,
     repository,
     fetchImpl,

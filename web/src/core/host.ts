@@ -66,6 +66,7 @@ import { HttpStartpageApi } from './http';
 import { LayerStack } from './layers';
 import { createPluginLoader, type PluginLoader } from './loader';
 import { decideNavWrite } from './nav-access';
+import { clearNavPreview, saveNavPreview, showNavPreview } from './nav-preview';
 import { movePlugin, reorderPlugins } from './order';
 import { PluginRuntime, type RuntimeEnvironment } from './runtime';
 import { resolveSafeMode, shouldLoadPlugin } from './safe-mode';
@@ -157,6 +158,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private readonly root: HTMLElement;
   private readonly documentImpl: Document;
   private readonly storage: Storage | null;
+  private readonly previewStorage: Storage | null;
+  private removePreview?: () => void;
   private readonly loader: PluginLoader;
   private readonly layers: LayerStack;
   private readonly toasts: ToastLayer;
@@ -187,6 +190,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.documentImpl = options.document ?? document;
     this.root = options.root ?? ensureRoot(this.documentImpl);
     this.storage = options.storage === undefined ? resolveStorage() : options.storage;
+    try { this.previewStorage = this.documentImpl.defaultView?.sessionStorage ?? null; }
+    catch { this.previewStorage = null; }
     this.theme = new ThemeController({ storage: this.storage, document: this.documentImpl });
     // 构造即应用主题，尽量在首屏渲染前完成，避免闪烁。
     this.theme.init();
@@ -342,6 +347,17 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     return entry;
   }
 
+  private dismissPreview(): void {
+    this.removePreview?.();
+    this.removePreview = undefined;
+  }
+
+  private rememberNav(): void {
+    const scope = this.auth.navPreviewScope;
+    if (scope && this.auth.authenticated && this.serverState && !this.safeMode)
+      saveNavPreview(this.previewStorage, scope, this.serverState);
+  }
+
   private applyServerState(state: ServerState): void {
     if (this.phase === 'auth-required') return; // 丢弃锁屏前发出的请求的迟到响应。
     const orderedPlugins = reorderPlugins(
@@ -366,6 +382,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       },
       nav: cloneNavData(state.nav),
     };
+    this.rememberNav();
     this.notify();
   }
 
@@ -409,9 +426,15 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.error = undefined;
     this.notify();
     try {
+      const scope = this.auth.navPreviewScope;
+      if (!this.safeMode && this.auth.authenticated && scope) {
+        this.dismissPreview();
+        this.removePreview = showNavPreview(this.root, this.previewStorage, scope);
+      }
       const state = await this.api.getState();
       if (generation !== this.authGeneration) return;
       this.applyServerState(state);
+      if (!state.plugins.some(entry => entry.enabled && entry.id === 'builtin-nav' && entry.entry === '/plugins/builtin-nav.js')) this.dismissPreview();
       await this.syncRuntimes();
       if (generation !== this.authGeneration) return;
       this.started = true;
@@ -426,11 +449,15 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         this.notify();
       }
       throw error;
+    } finally {
+      if (generation === this.authGeneration) this.dismissPreview();
     }
   }
 
   /** 401 统一处理入口（HTTP 客户端与主流程均可调用）。 */
   private async enterLocked(auth?: AuthState): Promise<void> {
+    this.dismissPreview();
+    clearNavPreview(this.previewStorage);
     const generation = ++this.authGeneration;
     this.phase = 'auth-required';
     this.started = false;
@@ -483,6 +510,9 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   async logout(): Promise<void> {
+    ++this.authGeneration;
+    this.dismissPreview();
+    clearNavPreview(this.previewStorage);
     try {
       await this.api.logout();
     } catch (error) {
@@ -1096,6 +1126,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   /** 持久化成功后提交本地状态、广播订阅者并刷新插件。 */
   private commitNav(nav: NavData): void {
     if (this.serverState) this.serverState.nav = cloneNavData(nav);
+    this.rememberNav();
     for (const listener of [...this.navListeners]) {
       try {
         listener();
@@ -1435,12 +1466,17 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   notifyState(): void {
+    if (this.removePreview) {
+      const nav = this.runtimes.get('builtin-nav');
+      if (nav && nav.state !== 'idle' && nav.state !== 'loading') this.dismissPreview();
+    }
     this.notify();
   }
 
   // ---------------------------------------------------------------- 销毁
 
   destroy(): void {
+    this.dismissPreview();
     ++this.authGeneration;
     void this.teardownRuntimes();
     this.toasts.dispose();

@@ -190,11 +190,11 @@ export class HttpStartpageApi implements StartpageApi {
   }
 
   async authStatus(): Promise<AuthState> {
-    return unwrapAuth(await this.request<unknown>(API_ROUTES.authStatus));
+    return unwrapAuth(await this.request<unknown>(`${API_ROUTES.authStatus}?navPreview=1`));
   }
 
   async login(password: string): Promise<AuthState> {
-    return unwrapAuth(await this.jsonRequest<unknown>(API_ROUTES.authLogin, 'POST', { password }));
+    return unwrapAuth(await this.jsonRequest<unknown>(`${API_ROUTES.authLogin}?navPreview=1`, 'POST', { password }));
   }
 
   async logout(): Promise<void> {

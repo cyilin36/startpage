@@ -474,6 +474,8 @@ export interface ConflictReport {
 }
 
 export interface AuthState {
+  /** 已验证会话的展示缓存标识，不是登录凭据。 */
+  navPreviewScope?: string;
   /** 需要登录时由状态接口提供的最小化同源登录插件列表，顺序与插件列表一致。 */
   loginPlugins?: PluginEntry[];
   /** 是否要求鉴权。未配置密码时为 false。 */
