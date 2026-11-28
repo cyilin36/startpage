@@ -18,7 +18,7 @@ import {
   svgIcon,
 } from '../../_shared/dom';
 import type { Overlay } from '../../_shared/dom';
-import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY, SEARCH_LAYOUT } from '../../_shared/nav-search';
+import { CARD_HIGHLIGHT_TRANSITION, NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY, SEARCH_LAYOUT } from '../../_shared/nav-search';
 import { createSearchHeader } from './header';
 import { engineIcon } from './icons';
 import {
@@ -194,6 +194,7 @@ ${SEARCH_LAYOUT}
   color: var(--search-text);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
+  ${CARD_HIGHLIGHT_TRANSITION}
 }
 .search-card:focus-within { ${searchBarHighlight} }
 @media (forced-colors: active) {
