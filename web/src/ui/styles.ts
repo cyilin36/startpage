@@ -16,11 +16,7 @@ export const UI_STYLE_TEXT = `
 .sp-root,
 .sp-root *,
 .sp-root *::before,
-.sp-root *::after,
-.sp-login-root,
-.sp-login-root *,
-.sp-login-root *::before,
-.sp-login-root *::after {
+.sp-root *::after {
   box-sizing: border-box;
 }
 
@@ -146,8 +142,7 @@ export const UI_STYLE_TEXT = `
   color-scheme: light;
 }
 
-.sp-root [hidden],
-.sp-login-root [hidden] {
+.sp-root [hidden] {
   display: none !important;
 }
 
@@ -1916,97 +1911,6 @@ ${COLOR_PICKER_STYLES}
   }
 }
 
-/* ── 登录界面 ───────────────────────────────────────────────────────── */
-
-.sp-login-root {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  overflow-y: auto;
-  background: var(--sp-bg);
-  color: var(--sp-text);
-  font-family: var(--sp-font);
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.sp-login-card {
-  width: min(400px, 100%);
-  padding: 30px 28px 26px;
-  border: 1px solid var(--sp-border);
-  border-radius: 18px;
-  background: var(--sp-surface);
-  box-shadow: var(--sp-shadow);
-}
-
-.sp-login-brand {
-  display: inline-block;
-  margin-bottom: 18px;
-  padding: 3px 10px;
-  border: 1px solid var(--sp-border);
-  border-radius: 999px;
-  background: var(--sp-surface-2);
-  color: var(--sp-text-muted);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-}
-
-.sp-login-title {
-  margin: 0 0 8px;
-  font-size: 22px;
-  font-weight: 650;
-}
-
-.sp-login-desc {
-  margin: 0 0 20px;
-  color: var(--sp-text-muted);
-  font-size: 13px;
-}
-
-.sp-login-label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.sp-login-input {
-  min-height: 38px;
-  font-size: 14px;
-}
-
-.sp-login-form {
-  display: block;
-}
-
-.sp-login-error {
-  margin: 10px 0 0;
-  padding: 8px 10px;
-  border: 1px solid var(--sp-danger);
-  border-radius: var(--sp-radius-sm);
-  background: color-mix(in srgb, var(--sp-danger) 10%, transparent);
-  color: var(--sp-danger);
-  font-size: 12px;
-}
-
-.sp-login-submit {
-  width: 100%;
-  min-height: 38px;
-  margin-top: 16px;
-  font-size: 14px;
-}
-
-.sp-login-hint {
-  margin: 16px 0 0;
-  color: var(--sp-text-muted);
-  font-size: 12px;
-  text-align: center;
-}
-
 .sp-visually-hidden {
   position: absolute !important;
   width: 1px !important;
@@ -2076,10 +1980,6 @@ ${COLOR_PICKER_STYLES}
     top: max(14px, env(safe-area-inset-top, 0px));
     min-width: 44px;
     min-height: 44px;
-  }
-
-  .sp-login-card {
-    padding: 24px 20px;
   }
 }
 

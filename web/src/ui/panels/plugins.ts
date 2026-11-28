@@ -13,7 +13,6 @@ import {
   formatTime,
   isBaseIdentifier,
   messageOf,
-  pluginStateBadge,
   setBusy,
 } from '../dom';
 import { createInstallNotice, prerequisiteDetails, refreshPrerequisiteStates } from '../prerequisites';
@@ -69,7 +68,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   const headText = el('div');
   headText.append(
     el('h3', 'sp-panel-title', '插件管理'),
-    el('p', 'sp-panel-desc', '序号越大层级越高；可拖动或使用箭头调整叠放顺序。'),
+    el('p', 'sp-panel-desc', '背景、搜索、导航和登录页固定在底层。扩展插件可调整顺序，序号越大优先级越高。'),
   );
   const sortToggle = el('div', 'sp-sort-toggle');
   sortToggle.setAttribute('role', 'group');
@@ -795,7 +794,6 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       lock.dataset.role = 'nav-lock';
       row.meta.appendChild(lock);
     }
-    row.meta.appendChild(pluginStateBadge(plugin.state));
 
     row.error.hidden = !plugin.error;
     row.error.textContent = plugin.error ? `错误：${plugin.error.message}` : '';
@@ -827,7 +825,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.update.setAttribute('aria-label', `更新插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
     row.reload.setAttribute('aria-label', `重新加载插件 ${plugin.name || plugin.id}`);
-    // 基础层插件固定存在，只允许禁用，不提供卸载入口。
+    // 基础层插件固定存在，不可禁用或卸载。
     row.uninstall.hidden = plugin.baseLayer;
     row.uninstall.setAttribute('aria-label', `卸载插件 ${plugin.name || plugin.id}`);
   }

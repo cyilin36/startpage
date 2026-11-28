@@ -1,6 +1,7 @@
 /** 背景层只负责显示；全部选项由系统的插件设置页管理。 */
 import type { PluginContext, PluginManifest, PluginModule } from '@shared';
 import { applyInlineStyle, el, ensurePositioned, injectStyles } from '../../_shared/dom';
+import { createTabAppearance } from './tab-appearance';
 import { asRecord, backgroundCss, createDefaultBackgroundConfig, normalizeBackgroundConfig } from './model';
 
 const defaults = createDefaultBackgroundConfig();
@@ -40,6 +41,12 @@ const manifest: PluginManifest = {
         ],
       },
       {
+        id: 'tab', title: '浏览器标签页', fields: [
+          { key: 'tabTitle', type: 'text', label: '标签页名称', placeholder: '起始页', default: '' },
+          { key: 'faviconFile', type: 'file', label: '网站图标', accept: 'image/*', description: '支持 SVG、PNG 等图片。' },
+        ],
+      },
+      {
         id: 'effects', title: '背景效果', fields: [
           { key: 'background.overlay', type: 'range', label: '遮罩不透明度', min: 0, max: 1, step: 0.01, default: defaults.overlay },
           { key: 'background.blur', type: 'range', label: '背景模糊（px）', min: 0, max: 40, step: 1, default: defaults.blur },
@@ -54,9 +61,10 @@ const STYLES = `
 .bg-root { overflow: hidden; background: var(--sp-bg, #17181c); }
 `;
 
-let view: { root: HTMLElement; layer: HTMLElement; overlay: HTMLElement } | null = null;
+let view: { root: HTMLElement; layer: HTMLElement; overlay: HTMLElement; tab: ReturnType<typeof createTabAppearance> } | null = null;
 function render(ctx: PluginContext): void {
   if (!view) return;
+  view.tab.update(ctx.config.tabTitle, ctx.config.faviconFile);
   const config = normalizeBackgroundConfig({ ...asRecord(ctx.config.background), image: ctx.config.imageFile });
   const { layer, overlay } = backgroundCss(config);
   applyInlineStyle(view.layer, layer);
@@ -74,11 +82,12 @@ const plugin: PluginModule = {
     const overlay = el('div', 'bg-overlay');
     root.append(layer, overlay);
     container.append(root);
-    view = { root, layer, overlay };
+    view = { root, layer, overlay, tab: createTabAppearance(container.ownerDocument) };
     render(ctx);
   },
   update: render,
   unmount() {
+    view?.tab.dispose();
     view?.root.remove();
     view = null;
   },

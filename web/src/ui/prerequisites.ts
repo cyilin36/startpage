@@ -1,8 +1,9 @@
 import type { PluginPrerequisite, PluginRuntimeView } from '@shared';
-import { el, pluginStateLabel } from './dom';
+import { el } from './dom';
 
 function prerequisiteState(plugin: PluginRuntimeView | undefined): string {
-  return plugin ? `已安装 · ${plugin.enabled ? pluginStateLabel(plugin.state) : '已禁用'}` : '未安装';
+  if (!plugin) return '未安装';
+  return plugin.enabled ? '已安装' : '已安装 · 已禁用';
 }
 
 /** 列表只显示本机状态，不会触发安装或启用。 */

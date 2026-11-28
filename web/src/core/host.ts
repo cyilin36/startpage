@@ -12,6 +12,7 @@
 import {
   ApiError,
   APP_VERSION,
+  createDefaultPlugins,
   SAFE_MODE_STORAGE_KEY,
   cloneNavData,
   createDefaultNav,
@@ -23,6 +24,7 @@ import {
 } from '@shared';
 import type {
   AuthState,
+  LoginSubmission,
   ConflictReport,
   GlobalConfigPackage,
   HostState,
@@ -177,6 +179,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private started = false;
   private error: string | undefined;
   private systemLayer: SystemLayerHandle | null = null;
+  private authGeneration = 0;
   private updateAllScheduled = false;
 
   constructor(options: StartpageHostOptions) {
@@ -277,11 +280,11 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     const view: PluginRuntimeView = {
       id: entry.id,
       name: manifest?.name ?? builtin?.name ?? entry.id,
-      version: manifest?.version ?? '0.0.0',
+      version: manifest?.version ?? (builtin ? APP_VERSION : '0.0.0'),
       enabled: entry.enabled,
       order,
       source: entry.source,
-      identifiers: [...(manifest?.identifiers ?? [])],
+      identifiers: this.identifiersFor(entry),
       permissions: [...(manifest?.permissions ?? [])],
       state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
       hasNavWriteLock: entry.enabled && conflicts.navWriteLockHolder === entry.id,
@@ -302,7 +305,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   private identifiersFor(entry: PluginEntry): string[] {
-    return this.runtimes.get(entry.id)?.manifest?.identifiers ?? entry.manifest?.identifiers ?? [];
+    const builtin = findBuiltin(entry.id);
+    return builtin ? [builtin.identifier] : this.runtimes.get(entry.id)?.manifest?.identifiers ?? entry.manifest?.identifiers ?? [];
   }
 
   private permissionsFor(entry: PluginEntry): string[] {
@@ -339,7 +343,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   private applyServerState(state: ServerState): void {
-    // 基础层固定顺序与常开：服务端持久层保证三个基础插件存在，这里强制启用并按固定顺序排列。
+    if (this.phase === 'auth-required') return; // 丢弃锁屏前发出的请求的迟到响应。
     const orderedPlugins = reorderPlugins(
       state.plugins.map((entry) => (isBaseLayerPlugin(entry.id) ? { ...entry, enabled: true } : entry)),
       state.plugins.map((entry) => entry.id),
@@ -393,20 +397,23 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       this.notify();
       throw error;
     }
-    if (this.auth.required && !this.auth.authenticated) this.phase = 'auth-required';
-    this.notify();
+    if (this.auth.required && !this.auth.authenticated) await this.enterLocked(this.auth);
+    else this.notify();
   }
 
   /** 拉取服务端状态并装载全部可运行插件，成功后 phase 进入 ready。 */
   async start(): Promise<void> {
-    if (this.started) return;
+    if (this.started || this.phase === 'auth-required') return;
+    const generation = this.authGeneration;
     this.phase = 'booting';
     this.error = undefined;
     this.notify();
     try {
       const state = await this.api.getState();
+      if (generation !== this.authGeneration) return;
       this.applyServerState(state);
       await this.syncRuntimes();
+      if (generation !== this.authGeneration) return;
       this.started = true;
       this.phase = 'ready';
       this.notify();
@@ -423,17 +430,29 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   /** 401 统一处理入口（HTTP 客户端与主流程均可调用）。 */
-  handleUnauthorized(): void {
-    this.auth = { ...this.auth, authenticated: false };
-    if (this.phase === 'auth-required') {
-      this.notify();
-      return;
-    }
+  private async enterLocked(auth?: AuthState): Promise<void> {
+    const generation = ++this.authGeneration;
     this.phase = 'auth-required';
     this.started = false;
     this.error = undefined;
-    void this.teardownRuntimes();
-    this.notify();
+    this.serverState = null;
+    this.auth = auth ?? { ...this.auth, authenticated: false };
+    this.systemLayer?.destroy();
+    this.detachSystemLayer();
+    await this.teardownRuntimes();
+    try {
+      const status = auth ?? await this.api.authStatus();
+      if (generation !== this.authGeneration) return;
+      this.auth = status;
+    } catch (error) {
+      if (generation !== this.authGeneration) return;
+      console.warn('[startpage] 无法读取登录插件列表', error);
+    }
+    await this.syncRuntimes();
+  }
+
+  handleUnauthorized(): void {
+    if (this.phase !== 'auth-required') void this.enterLocked();
   }
 
   private async teardownRuntimes(): Promise<void> {
@@ -446,8 +465,15 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   async login(password: string): Promise<{ ok: boolean; error?: string }> {
     try {
-      this.auth = await this.api.login(password);
-      if (this.phase === 'auth-required') this.phase = 'booting';
+      const generation = this.authGeneration;
+      const auth = await this.api.login(password);
+      if (generation !== this.authGeneration || !auth.authenticated) return { ok: false, error: '登录会话已失效，请重试' };
+      this.auth = auth;
+      if (this.phase === 'auth-required') {
+        ++this.authGeneration;
+        this.phase = 'booting';
+        await this.teardownRuntimes();
+      }
       this.error = undefined;
       this.notify();
       return { ok: true };
@@ -471,8 +497,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       this.auth = { ...this.auth, authenticated: false };
     }
     if (this.auth.required && !this.auth.authenticated) {
-      this.phase = 'auth-required';
-      this.notify();
+      await this.enterLocked(this.auth);
       return;
     }
     this.phase = 'booting';
@@ -487,11 +512,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   async refreshAuth(): Promise<AuthState> {
     this.auth = await this.request(() => this.api.authStatus());
     if (this.auth.required && !this.auth.authenticated) {
-      if (this.phase !== 'auth-required') {
-        this.phase = 'auth-required';
-        this.started = false;
-        await this.teardownRuntimes();
-      }
+      if (this.phase !== 'auth-required') await this.enterLocked(this.auth);
     } else if (this.phase === 'auth-required') {
       this.phase = 'booting';
     }
@@ -1312,20 +1333,42 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     return this;
   }
 
+  private activeEntries(): PluginEntry[] {
+    if (this.phase === 'auth-required') {
+      const candidates = this.auth.loginPlugins ?? createDefaultPlugins().filter(entry => this.identifiersFor(entry).includes('login'));
+      return candidates.filter(entry => shouldLoadPlugin(entry, this.safeMode)).slice(-1);
+    }
+    return (this.serverState?.plugins ?? []).filter(entry => shouldLoadPlugin(entry, this.safeMode) &&
+      !this.identifiersFor(entry).includes('login'));
+  }
+
+  submitLogin(runtime: PluginRuntime, raw: unknown): void {
+    if (!isRecord(raw) || typeof raw.password !== 'string' || typeof raw.respond !== 'function') return;
+    const { password, respond } = raw as unknown as LoginSubmission;
+    if (this.phase !== 'auth-required' || this.runtimes.get(runtime.id) !== runtime || runtime.state !== 'ready' ||
+        this.activeEntries()[0]?.id !== runtime.id) {
+      respond({ ok: false, error: '当前插件不是生效的登录入口' });
+      return;
+    }
+    void this.login(password).then(async result => {
+      try { respond(result); } finally { if (result.ok) await this.start(); }
+    }).catch(error => console.error('[startpage] 登录后启动失败', error));
+  }
+
   private async syncRuntimes(depth = 0): Promise<void> {
-    if (!this.serverState) return;
-    const plugins = this.serverState.plugins;
-    const active = plugins.filter((entry) => shouldLoadPlugin(entry, this.safeMode));
+    const generation = this.authGeneration;
+    const active = this.activeEntries();
     const activeIds = new Set(active.map((entry) => entry.id));
 
     // 卸载禁用 / 安全模式过滤 / 入口变化的运行时。
     for (const [id, runtime] of [...this.runtimes]) {
-      const entry = plugins.find((plugin) => plugin.id === id);
+      const entry = active.find((plugin) => plugin.id === id);
       const stillActive = Boolean(entry && activeIds.has(id) && runtime.entry === entry.entry);
       if (stillActive) continue;
       await this.removeRuntime(id, entry && activeIds.has(id) ? 'reload' : 'disable');
     }
 
+    if (generation !== this.authGeneration) return;
     const tasks: Promise<void>[] = [];
     active.forEach((entry, order) => {
       const existing = this.runtimes.get(entry.id);
@@ -1343,18 +1386,19 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       );
       this.runtimes.set(entry.id, runtime);
       const layer = this.layers.getOrCreate(entry.id);
-      tasks.push(runtime.loadAndMount(layer, order, { manifestHint: entry.manifest }));
+      tasks.push(runtime.loadAndMount(layer, order, { manifestHint: entry.manifest,
+        requiredIdentifier: this.phase === 'auth-required' ? 'login' : undefined }));
     });
 
     this.layers.retain(activeIds);
     this.layers.applyOrder(active.map((entry) => entry.id));
     await Promise.allSettled(tasks);
+    if (generation !== this.authGeneration) return;
     this.notify();
 
     // 装载过程中配置可能再次变化（例如快速禁用 / 排序），以当前状态为准再对齐一次。
     if (depth < 2) {
-      const desired = this.serverState.plugins
-        .filter((entry) => shouldLoadPlugin(entry, this.safeMode))
+      const desired = this.activeEntries()
         .map((entry) => entry.id)
         .sort()
         .join('|');
@@ -1397,6 +1441,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   // ---------------------------------------------------------------- 销毁
 
   destroy(): void {
+    ++this.authGeneration;
     void this.teardownRuntimes();
     this.toasts.dispose();
     try {

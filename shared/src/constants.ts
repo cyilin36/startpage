@@ -2,8 +2,10 @@
  * 全局常量与内置插件注册表。
  */
 
+import type { BaseIdentifier } from './types';
+
 export const APP_NAME = '起始页';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 
 /** 服务端 API 前缀。 */
 export const API_PREFIX = '/api';
@@ -39,6 +41,7 @@ export const LIMITS = {
 export interface BuiltinPluginDescriptor {
   /** 插件 ID，约定与目录名一致。 */
   id: string;
+  identifier: BaseIdentifier;
   /** 展示名称，插件未加载时用于占位展示。 */
   name: string;
   /** 一句话说明。 */
@@ -54,6 +57,7 @@ export interface BuiltinPluginDescriptor {
 export const BUILTIN_PLUGINS: readonly BuiltinPluginDescriptor[] = [
   {
     id: 'builtin-background',
+    identifier: 'background',
     name: '背景',
     description: '绘制基础背景：跟随主题、渐变、纯色或图片',
     dir: 'builtin-background',
@@ -62,6 +66,7 @@ export const BUILTIN_PLUGINS: readonly BuiltinPluginDescriptor[] = [
   },
   {
     id: 'builtin-search',
+    identifier: 'search',
     name: '搜索',
     description: '基础搜索框与搜索引擎配置',
     dir: 'builtin-search',
@@ -70,11 +75,21 @@ export const BUILTIN_PLUGINS: readonly BuiltinPluginDescriptor[] = [
   },
   {
     id: 'builtin-nav',
+    identifier: 'nav',
     name: '导航',
     description: '导航展示、多环境切换与基础导航编辑',
     dir: 'builtin-nav',
     entry: '/plugins/builtin-nav.js',
     file: 'builtin-nav.js',
+  },
+  {
+    id: 'builtin-login',
+    identifier: 'login',
+    name: '登录页',
+    description: '需要访问验证时显示登录表单',
+    dir: 'builtin-login',
+    entry: '/plugins/builtin-login.js',
+    file: 'builtin-login.js',
   },
 ] as const;
 
@@ -86,13 +101,14 @@ export const BASE_LAYER_PLUGIN_IDS = [
   'builtin-background',
   'builtin-search',
   'builtin-nav',
+  'builtin-login',
 ] as const;
 
 export function isBaseLayerPlugin(id: string): boolean {
   return (BASE_LAYER_PLUGIN_IDS as readonly string[]).includes(id);
 }
 
-/** 默认启用的内置插件：三个基础层插件默认启用。 */
+/** 默认启用的内置插件：全部基础层插件默认启用。 */
 export const DEFAULT_ENABLED_PLUGIN_IDS: readonly string[] = [...BASE_LAYER_PLUGIN_IDS];
 
 export function findBuiltin(id: string): BuiltinPluginDescriptor | undefined {

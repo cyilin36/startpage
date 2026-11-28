@@ -457,7 +457,6 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       button.appendChild(name);
       if (!entry.exists) button.appendChild(badge('孤立', 'warn'));
       else if (!entry.enabled) button.appendChild(badge('未生效', 'muted'));
-      if (!entry.schema) button.appendChild(badge('无契约', 'info'));
 
       button.addEventListener('click', () => {
         selectedId = entry.pluginId;
@@ -543,16 +542,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       main.appendChild(renderOrphan(entry));
       return;
     }
-    if (!entry.schema) {
-      main.appendChild(
-        el(
-          'p',
-          'sp-settings-notice sp-muted',
-          '该插件未声明设置契约，无可编辑的设置项。',
-        ),
-      );
-      return;
-    }
+    if (!entry.schema) return;
 
     const status = el('span', 'sp-muted');
     status.dataset.role = 'entry-status';
@@ -646,7 +636,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
   }
 
   function render(state: HostState): void {
-    const entries = state.settings?.entries ?? [];
+    const entries = (state.settings?.entries ?? []).filter(entry => entry.schema || !entry.exists);
     nav.replaceChildren();
     main.replaceChildren();
     if (entries.length === 0) {

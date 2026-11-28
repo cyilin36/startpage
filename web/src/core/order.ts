@@ -3,7 +3,7 @@
  *
  * 列表顺序即叠放顺序：序号越小越靠前（层级越低），越大越靠后（层级越高）。
  * 基础层插件（`BASE_LAYER_PLUGIN_IDS`）固定位于列表最底层，扩展插件只能叠放
- * 在其上：基础层内部可调整相对顺序，但任何插件都不能跨越基础层边界。
+ * 在其上，基础层自身不可移动。
  */
 import { BASE_LAYER_PLUGIN_IDS, isBaseLayerPlugin } from '@shared';
 import type { PluginEntry } from '@shared';
@@ -13,7 +13,7 @@ export function isBaseLayer(id: string): boolean {
   return isBaseLayerPlugin(id);
 }
 
-/** 基础层插件按固定顺序（背景→搜索→导航）排在扩展插件之前；扩展插件保持原有相对顺序。 */
+/** 基础层插件按注册顺序排在扩展插件之前；扩展插件保持原有相对顺序。 */
 export function ensureBaseLayerFirst(ids: readonly string[]): string[] {
   const present = new Set(ids);
   const base = BASE_LAYER_PLUGIN_IDS.filter((id) => present.has(id));
@@ -27,8 +27,7 @@ export function moveInOrder(ids: readonly string[], id: string, delta: -1 | 1): 
   if (index < 0) return [...ids];
   const target = index + delta;
   if (target < 0 || target >= ids.length) return [...ids];
-  // 不允许基础层与扩展插件互换位置。
-  if (isBaseLayer(id) !== isBaseLayer(ids[target])) return [...ids];
+  if (isBaseLayer(id) || isBaseLayer(ids[target])) return [...ids];
   const next = [...ids];
   next[index] = ids[target];
   next[target] = id;
@@ -90,5 +89,5 @@ export function canMovePlugin(
   if (index < 0) return false;
   const target = index + delta;
   if (target < 0 || target >= ids.length) return false;
-  return isBaseLayer(pluginId) === isBaseLayer(ids[target]);
+  return !isBaseLayer(pluginId) && !isBaseLayer(ids[target]);
 }

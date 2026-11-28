@@ -78,7 +78,7 @@ export interface StartpageHost {
   resetToDefault(): Promise<void>;
 
   isSafeMode(): boolean;
-  /** 安全模式：仅加载系统层与三个基础层插件，并持久化标记。 */
+  /** 安全模式：仅加载系统层与基础层插件，并持久化标记。 */
   setSafeMode(enabled: boolean): Promise<void>;
 
   openSettings(panel?: SettingsPanelId): void;

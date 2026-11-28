@@ -282,6 +282,12 @@ async function applyImport(
   const pkg: GlobalConfigPackage = validation.value;
 
   const nextPlugins: PluginEntry[] = [];
+  // 重新镜像的内容发生变化时，导入包里的旧清单不能授予新脚本预登录执行权。
+  function importedEntry(entry: PluginEntry, resolved?: string): PluginEntry {
+    if (!entry.enabled || !entry.manifest?.identifiers.includes('login') || (resolved && entry.entry === resolved)) return entry;
+    warnings.push(`登录插件 ${entry.id} 的镜像未能验证与导出时一致，已禁用，请核实后再启用`);
+    return { ...entry, enabled: false };
+  }
   for (const entry of pkg.plugins) {
     const source = entry.source;
     // git 来源按记录的仓库与路径重新拉取，不能当作单文件脚本镜像。
@@ -301,7 +307,7 @@ async function applyImport(
         if (!resolved) throw new Error('仓库未返回插件入口');
         const asset = await deps.store.savePluginAsset(resolved.bytes);
         nextPlugins.push({
-          ...entry,
+          ...importedEntry(entry, asset.entry),
           entry: asset.entry,
           ...(resolved.info && Object.keys(resolved.info).length > 0
             ? { info: resolved.info }
@@ -312,7 +318,7 @@ async function applyImport(
         const message = error instanceof Error ? error.message : String(error);
         missingPlugins.push(entry.id);
         warnings.push(`插件 ${entry.id} 从仓库重新拉取失败：${message}，已保留占位`);
-        nextPlugins.push(entry);
+        nextPlugins.push(importedEntry(entry));
       }
       continue;
     }
@@ -324,14 +330,14 @@ async function applyImport(
           deps.fetchImpl,
           MIRROR_TIMEOUT_MS,
         );
-        nextPlugins.push({ ...entry, entry: mirrored.entry });
+        nextPlugins.push({ ...importedEntry(entry, mirrored.entry), entry: mirrored.entry });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         missingPlugins.push(entry.id);
         warnings.push(`插件 ${entry.id} 重新镜像失败：${message}，已保留占位`);
         nextPlugins.push({
           id: entry.id,
-          enabled: entry.enabled,
+          enabled: importedEntry(entry).enabled,
           source: entry.source,
           ...(entry.manifest ? { manifest: entry.manifest } : {}),
         });
@@ -446,7 +452,10 @@ async function routeRequest(
 
   if (pathname === '/api/auth/status') {
     if (method !== 'GET') methodNotAllowed(['GET']);
-    sendJson(res, 200, await auth.authState(token));
+    const current = await auth.authState(token);
+    sendJson(res, 200, current.required && !current.authenticated
+      ? { ...current, loginPlugins: store.getLoginPlugins() }
+      : current);
     return;
   }
 
@@ -509,9 +518,11 @@ async function routeRequest(
     return;
   }
 
-  // ---------- 以下接口要求鉴权 ----------
+  // 只有已启用登录候选的精确镜像入口允许匿名 GET；其余请求沿用同一鉴权门禁。
+  const pluginAssetMatch = PLUGIN_ASSET_ROUTE.exec(pathname);
   const authState = await auth.authState(token);
-  if (!authState.authenticated) {
+  if (!authState.authenticated && !(pluginAssetMatch && method === 'GET' && rawUrl === pathname &&
+      store.getLoginPlugins().some(plugin => plugin.entry === pathname))) {
     throw new HttpError(401, '未通过鉴权');
   }
 
@@ -637,14 +648,13 @@ async function routeRequest(
     return;
   }
 
-  const pluginAssetMatch = PLUGIN_ASSET_ROUTE.exec(pathname);
   if (pluginAssetMatch) {
     if (method !== 'GET') methodNotAllowed(['GET']);
     const fileName = decodeRouteParam(pluginAssetMatch[1] ?? '');
     const data = await store.readPluginAsset(fileName);
     if (!data) throw new HttpError(404, '插件资源不存在');
     sendBytes(res, 200, data, 'text/javascript; charset=utf-8', {
-      headers: { 'Cache-Control': 'public, max-age=31536000, immutable' },
+      headers: { 'Cache-Control': 'private, no-store' },
     });
     return;
   }

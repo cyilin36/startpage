@@ -6,7 +6,7 @@
  */
 
 /** 核心固定定义的区域基础标识。不可修改、不可重定义。 */
-export const BASE_IDENTIFIERS = ['background', 'search', 'nav'] as const;
+export const BASE_IDENTIFIERS = ['background', 'search', 'nav', 'login'] as const;
 export type BaseIdentifier = (typeof BASE_IDENTIFIERS)[number];
 
 /**
@@ -470,6 +470,8 @@ export interface ConflictReport {
 }
 
 export interface AuthState {
+  /** 需要登录时由状态接口提供的最小化同源登录插件列表，顺序与插件列表一致。 */
+  loginPlugins?: PluginEntry[];
   /** 是否要求鉴权。未配置密码时为 false。 */
   required: boolean;
   authenticated: boolean;

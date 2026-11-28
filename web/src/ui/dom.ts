@@ -2,7 +2,7 @@
  * 轻量 DOM 与展示辅助函数。全部基于浏览器原生 API，不依赖第三方库。
  */
 import { BASE_IDENTIFIERS, truncate } from '@shared';
-import type { PluginRunState, PluginSource } from '@shared';
+import type { PluginSource } from '@shared';
 
 /** 创建元素并设置类名与文本。 */
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -52,42 +52,6 @@ export function messageOf(error: unknown): string {
   } catch {
     return String(error);
   }
-}
-
-const PLUGIN_STATE_LABEL: Record<PluginRunState, string> = {
-  idle: '未加载',
-  loading: '加载中',
-  ready: '就绪',
-  degraded: '降级',
-  disabled: '已禁用',
-  missing: '缺失',
-};
-
-export type BadgeTone = 'good' | 'warn' | 'bad' | 'info' | 'muted';
-
-const PLUGIN_STATE_TONE: Record<PluginRunState, BadgeTone> = {
-  idle: 'muted',
-  loading: 'info',
-  ready: 'good',
-  degraded: 'warn',
-  disabled: 'muted',
-  missing: 'bad',
-};
-
-export function pluginStateLabel(state: PluginRunState): string {
-  return PLUGIN_STATE_LABEL[state] ?? state;
-}
-
-export function pluginStateTone(state: PluginRunState): BadgeTone {
-  return PLUGIN_STATE_TONE[state] ?? 'muted';
-}
-
-/** 状态徽标节点。 */
-export function pluginStateBadge(state: PluginRunState): HTMLElement {
-  const badge = el('span', `sp-badge sp-badge-${pluginStateTone(state)}`, pluginStateLabel(state));
-  badge.dataset.state = state;
-  badge.title = `运行状态：${pluginStateLabel(state)}`;
-  return badge;
 }
 
 /** 标识是否为基础标识。 */

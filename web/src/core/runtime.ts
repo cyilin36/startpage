@@ -26,7 +26,7 @@ import type {
   SettingsWriteResult,
   ThemeName,
 } from '@shared';
-import { PLUGIN_STORAGE_PERMISSION } from '@shared';
+import { LOGIN_SUBMIT_EVENT, PLUGIN_STORAGE_PERMISSION, isBaseLayerPlugin } from '@shared';
 import type { PluginEventBus } from './bus';
 import type { PluginLayerView } from './layers';
 import type { LoadedPlugin, PluginLoader } from './loader';
@@ -72,6 +72,7 @@ export interface RuntimeEnvironment {
   toast(message: string, tone?: 'info' | 'warn' | 'error'): void;
   disablePlugin(pluginId: string): void;
   uninstallPlugin(pluginId: string): void;
+  submitLogin(runtime: PluginRuntime, payload: unknown): void;
   notifyState(): void;
 }
 
@@ -81,6 +82,8 @@ export interface MountOptions {
   /** 强制重新抓取入口。 */
   forceLoad?: boolean;
   /** 尚未拿到清单时的占位清单（用于提前应用 workArea 与展示名称）。 */
+  /** 限制阶段入口必须与安装时声明的区域及身份一致。 */
+  requiredIdentifier?: string;
   manifestHint?: PluginManifest;
 }
 
@@ -162,6 +165,10 @@ export class PluginRuntime {
     // 装载期间被禁用 / 卸载 / 重载：丢弃本次结果。
     if (generation !== this.mountGeneration) return;
 
+    if (options.requiredIdentifier && (loaded.manifest.id !== this.id || !loaded.manifest.identifiers.includes(options.requiredIdentifier))) {
+      this.degrade('插件入口与已安装的登录清单不符', 'missing');
+      return;
+    }
     if (loaded.manifest.id !== this.id) {
       console.error(
         `[startpage] 插件列表 ID（${this.id}）与清单 ID（${loaded.manifest.id}）不一致，按列表 ID 处理`,
@@ -184,7 +191,7 @@ export class PluginRuntime {
     // 挂载期间被卸载：立即清理刚建立的插件副作用，避免悬挂在已移除的层中。
     if (generation !== this.mountGeneration) {
       try {
-        await this.module.unmount?.();
+        await loaded.module.unmount?.();
       } catch (error) {
         console.error(`[startpage] 插件 ${this.id} 卸载异常`, error);
       }
@@ -309,7 +316,7 @@ export class PluginRuntime {
       hint: missing
         ? '插件入口不可达或模块校验失败，列表已保留占位，可重试或卸载。'
         : '该插件已被隔离，不影响其他插件与系统层。',
-      actions: [
+      actions: isBaseLayerPlugin(this.id) ? [] : [
         { label: '禁用', onClick: () => this.env.disablePlugin(this.id) },
         { label: '卸载', danger: true, onClick: () => this.env.uninstallPlugin(this.id) },
       ],
@@ -343,7 +350,12 @@ export class PluginRuntime {
     const manifest =
       this.manifest ?? ({ id: pluginId, name: pluginId, version: '0.0.0', identifiers: [] } as PluginManifest);
     const config: Readonly<PluginConfig> = Object.freeze({ ...this.env.getConfig(pluginId) });
-    const bus: EventBus = this.env.bus.scope((off) => this.busUnsubscribes.push(off));
+    const scopedBus = this.env.bus.scope((off) => this.busUnsubscribes.push(off));
+    const bus: EventBus = {
+      on: scopedBus.on,
+      // 登录提交只送达宿主，不向任何插件订阅者分发密码。
+      emit: (event, payload) => event === LOGIN_SUBMIT_EVENT ? this.env.submitLogin(this, payload) : scopedBus.emit(event, payload),
+    };
     const canUseStorage = (manifest.permissions ?? []).includes(PLUGIN_STORAGE_PERMISSION);
 
     return {

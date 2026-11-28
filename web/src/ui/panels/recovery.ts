@@ -16,7 +16,7 @@ export function createRecoveryPanel(ctx: UiContext): Panel {
   const headText = el('div');
   headText.append(
     el('h3', 'sp-panel-title', '恢复'),
-    el('p', 'sp-panel-desc', '异常排查与访问控制。安全模式仅加载系统层与内置主界面。'),
+    el('p', 'sp-panel-desc', '异常排查与访问控制。安全模式仅加载系统层与内置基础层插件。'),
   );
   head.append(headText);
 
@@ -45,7 +45,7 @@ export function createRecoveryPanel(ctx: UiContext): Panel {
     el(
       'p',
       undefined,
-      '开启后仅加载系统层与内置主界面插件，用于排查第三方插件导致的异常。刷新页面后完整生效。',
+      '开启后仅加载系统层与内置基础层插件，用于排查第三方插件导致的异常。刷新页面后完整生效。',
     ),
   );
   const safeSwitch = el('label', 'sp-switch');
@@ -140,7 +140,7 @@ export function createRecoveryPanel(ctx: UiContext): Panel {
       await host.setSafeMode(enabled);
       setStatus(
         enabled
-          ? '已开启安全模式：仅加载系统层与内置主界面。刷新页面后完整生效。'
+          ? '已开启安全模式：仅加载系统层与内置基础层插件。刷新页面后完整生效。'
           : '已关闭安全模式，刷新页面后恢复完整加载。',
         'success',
       );

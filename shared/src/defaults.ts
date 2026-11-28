@@ -26,7 +26,7 @@ import type {
   SettingsData,
 } from './types';
 
-/** 默认有序插件列表：背景、搜索、导航三个基础层插件，固定在最底层且开箱即用。 */
+/** 默认有序插件列表：背景、搜索、导航和登录页，固定在最底层且开箱即用。 */
 export function createDefaultPlugins(): PluginEntry[] {
   return BASE_LAYER_PLUGIN_IDS.map((id) => {
     const plugin = BUILTIN_PLUGINS.find((item) => item.id === id);
@@ -46,7 +46,7 @@ export function createDefaultSettings(): SettingsData {
 }
 
 /**
- * 强制基础层不变式：三个基础层插件始终存在、启用，并按固定顺序位于列表最底层；
+ * 强制基础层不变式：基础层插件始终存在、启用，并按固定顺序位于列表最底层；
  * 扩展插件保持原有相对顺序排在其后。
  */
 export function ensureBaseLayerPlugins(plugins: readonly PluginEntry[]): PluginEntry[] {
@@ -59,7 +59,7 @@ export function ensureBaseLayerPlugins(plugins: readonly PluginEntry[]): PluginE
       id,
       enabled: true,
       source: 'builtin',
-      entry: existing?.entry ?? descriptor.entry,
+      entry: descriptor.entry,
     };
     if (existing?.manifest) entry.manifest = existing.manifest;
     if (existing?.info) entry.info = existing.info;

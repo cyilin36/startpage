@@ -17,6 +17,13 @@ import type {
 } from './types';
 import type { SettingsStyleResult } from './settings-style';
 
+/** 由核心仅为当前登录插件处理，不向普通总线订阅者分发。 */
+export const LOGIN_SUBMIT_EVENT = 'auth:login';
+export interface LoginSubmission {
+  password: string;
+  respond(result: { ok: boolean; error?: string }): void;
+}
+
 /** 跨插件事件总线。核心在插件卸载时自动清理其订阅。 */
 export interface EventBus {
   on<T = unknown>(event: string, listener: (payload: T) => void): () => void;

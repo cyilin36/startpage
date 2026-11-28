@@ -1,13 +1,13 @@
 /**
  * 安全模式判定（纯函数）。
  *
- * 安全模式仅加载系统层与内置主界面插件；不改变服务端持久化的插件列表与配置。
+ * 安全模式仅加载系统层与内置基础层插件；不改变服务端持久化的插件列表与配置。
  * 开启来源有两个：`localStorage` 中的持久标记，以及本次访问的 `?safe=1`。
  */
 import { DEFAULT_ENABLED_PLUGIN_IDS, SAFE_MODE_STORAGE_KEY } from '@shared';
 import type { PluginEntry } from '@shared';
 
-/** 安全模式下允许加载的插件 ID：内置主界面插件。 */
+/** 安全模式下允许加载的插件 ID：内置基础层插件。 */
 export const SAFE_MODE_PLUGIN_IDS: readonly string[] = DEFAULT_ENABLED_PLUGIN_IDS;
 
 /** 该插件是否允许在安全模式下加载。 */
@@ -45,7 +45,7 @@ export function resolveSafeMode(
   return readSafeModeStorage(storage) || readSafeModeQuery(search);
 }
 
-/** 计算本次应当装载的插件（启用，且安全模式下仅内置主界面）。 */
+/** 计算本次应当装载的插件（启用，且安全模式下仅内置基础层插件）。 */
 export function filterActivePlugins(
   plugins: readonly PluginEntry[],
   options: { safeMode: boolean },

@@ -13,10 +13,12 @@ import path from 'node:path';
 import {
   LIMITS,
   createDefaultState,
+  findBuiltin,
   isPlainObject,
   normalizeServerState,
 } from '@shared';
 import type {
+  PluginEntry,
   PluginConfig,
   PluginStorageDocument,
   ServerState,
@@ -134,6 +136,27 @@ export class DataStore {
   /** 当前状态的只读副本。 */
   getState(): ServerState {
     return cloneJson(this.state);
+  }
+
+  /** 仅投影可公开的登录模块；匿名读取不复制可能很大的导航、设置或原始安装地址。 */
+  getLoginPlugins(): PluginEntry[] {
+    const result: PluginEntry[] = [];
+    for (const { id, enabled, entry, manifest } of this.state.plugins) {
+      if (!enabled) continue;
+      const builtin = findBuiltin(id);
+      if (builtin) {
+        if (builtin.identifier === 'login') result.push({ id, enabled, source: 'builtin', entry: builtin.entry,
+          manifest: { id, name: builtin.name, version: this.version, identifiers: [builtin.identifier] } });
+        continue;
+      }
+      if (!entry || manifest?.id !== id || !manifest.identifiers.includes('login')) continue;
+      // 仅允许部署者安装到静态插件目录的脚本、或由本服务写入的固定格式镜像。
+      if (!/^\/plugins\/(?:[\w-]+\/)*[\w.-]+\.m?js$/.test(entry) &&
+          !/^\/api\/plugins\/assets\/[a-f0-9]{32}\.js$/.test(entry)) continue;
+      result.push({ id, enabled, source: entry, entry,
+        manifest: { id, name: manifest.name, version: manifest.version, identifiers: ['login'] } });
+    }
+    return result;
   }
 
   /** 当前鉴权文件副本；未配置密码时返回 null。 */
