@@ -110,7 +110,7 @@ root.appendChild(style);
 
 - 插件的可交互元素必须设置 `pointer-events: auto`。
 - 非交互容器不得设置 `pointer-events: auto`，否则会无意间阻断下层插件的点击。
-- 铺满视口的插件（如三个基础层插件）必须保证留白区域穿透，使下层插件仍可点击。
+- 铺满视口的插件（如主页基础插件）必须保证留白区域穿透，使下层插件仍可点击。
 
 ## 6. 受控上下文 `ctx`
 
@@ -274,14 +274,15 @@ interface PluginStorageAccess {
 ## 7. 列表顺序与基础层
 
 - 插件按有序列表叠放，序号越大层级越高；排序由用户在系统层调整。
-- 内置背景（`builtin-background`）、搜索（`builtin-search`）、导航（`builtin-nav`）三个插件是兜底基础界面：始终启用、固定顺序（背景→搜索→导航）位于列表最底层。
+- 内置背景、搜索、导航和登录页（`builtin-login`）是四个基础插件，按此顺序固定在列表底部。
 - 基础层插件不可禁用、不可排序、不可卸载；服务端在持久化时强制该不变式。
 - 扩展插件安装后追加到列表末尾（最高层），只能叠放在基础层之上覆盖；扩展插件之间可自由排序。
 - 插件代码不感知自身所处层级，也不需要处理排序逻辑。
 
 ## 8. 标识与冲突
 
-- **区域基础标识**由核心固定：`background`、`search`、`nav`，不可修改、不可重定义。`data.nav`、`data.settings`、`data.storage`、`style.settings` 属于权限，不是区域标识。
+- **区域基础标识**为 `background`、`search`、`nav` 和 `login`。`data.nav`、`data.settings`、`data.storage`、`style.settings` 属于权限，不是区域标识。
+- 声明 `login` 的插件按普通模块安装与排序，仅在需要登录时挂载优先级最高的已启用项；安全模式只使用基础插件。登录表单通过 `ctx.bus.emit('auth:login', { password, respond })` 提交；宿主调用 `respond({ ok, error? })` 报告结果。该事件不广播。仅安装可信的登录插件。
 - **自由标识**由插件自行声明，核心不解释含义，仅做字符串相等比对。
 - 两个及以上**启用中**的插件声明同一标识即构成冲突。核心只在系统层展示提示，不阻止加载、不调整顺序。
 - `data.nav` 与 `style.settings` 的冲突提示会同时标明当前写权归属。
@@ -294,7 +295,7 @@ interface PluginStorageAccess {
 
 ## 10. 构建约定
 
-- 源码目录：`plugins/<id>/src/index.ts`；内置插件为 `plugins/builtin-background`、`plugins/builtin-search`、`plugins/builtin-nav`。
+- 源码目录：`plugins/<id>/src/index.ts`；内置插件为 `plugins/builtin-background`、`plugins/builtin-search`、`plugins/builtin-nav`、`plugins/builtin-login`。
 - 构建：`pnpm build:plugins`，产物写入 `web/public/plugins/<id>.js`。
 - 只允许从 `@shared` 导入类型与工具函数（构建时打包）。
 - 插件不得读写 `localStorage` 以外的浏览器持久层；需要核心持久化的配置走 `ctx.setConfig` 或 `data.settings`，导航数据走 `ctx.data.nav`。自有设置页等其他数据按需存放：仅当前浏览器使用 `localStorage`（键名以插件 ID 为前缀）；需要跨浏览器时声明 `data.storage`，通过 `ctx.data.storage` 存于服务端，不写入核心设置数据。
