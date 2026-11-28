@@ -19,10 +19,12 @@ import {
 } from '../../_shared/dom';
 import type { Overlay } from '../../_shared/dom';
 import { NAV_SEARCH_QUERY, REQUEST_NAV_SEARCH_QUERY } from '../../_shared/nav-search';
+import { createSearchHeader } from './header';
 import { engineIcon } from './icons';
 import {
   DEFAULT_PLACEHOLDER,
   DEFAULT_SEARCH_COLORS,
+  DEFAULT_SEARCH_HEADER,
   buildSearchUrl,
   availableSearchEngines,
   asRecord,
@@ -98,6 +100,19 @@ const manifest: PluginManifest = {
         }],
       },
       {
+        id: 'header',
+        title: '站点名称与时间',
+        fields: [
+          {
+            key: 'search.siteName', type: 'text', label: '站点名称', default: DEFAULT_SEARCH_HEADER.siteName,
+            maxLength: LIMITS.nameLength, description: '仅显示在搜索框上方，留空则隐藏；不影响浏览器标签页名称。',
+          },
+          { key: 'search.showClock', type: 'boolean', label: '显示本地时间', default: DEFAULT_SEARCH_HEADER.showClock },
+          { key: 'search.showSeconds', type: 'boolean', label: '显示秒数', default: DEFAULT_SEARCH_HEADER.showSeconds },
+          { key: 'search.showDate', type: 'boolean', label: '显示日期和星期', default: DEFAULT_SEARCH_HEADER.showDate },
+        ],
+      },
+      {
         id: 'appearance',
         title: '搜索框外观',
         fields: [
@@ -123,19 +138,48 @@ const STYLES = `
 .search-root * { box-sizing: border-box; }
 .search-wrap {
   position: absolute;
-  top: clamp(140px, 30vh, 340px);
+  --card-top: clamp(140px, 30vh, 340px);
+  --card-height: 46px;
+  bottom: calc(100% - var(--card-top) - var(--card-height));
   left: 0;
   right: 0;
+  margin: 0 auto;
+  width: min(756px, calc(100% - 32px));
   z-index: 2;
   display: flex;
-  justify-content: center;
-  padding: 0 16px;
+  flex-direction: column;
+  gap: 10px;
   pointer-events: none;
 }
+.search-name, .search-clock {
+  color: var(--search-text);
+  text-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+}
+.search-name {
+  text-align: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.search-clock {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.search-time { font-size: 18px; line-height: 1.3; font-weight: 600; }
+.search-date { font-size: 14px; line-height: 1.3; }
+.search-date::before { content: ''; display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: currentColor; margin-right: 8px; vertical-align: middle; }
 .search-card {
   pointer-events: auto;
-  width: min(756px, 100%);
-  height: 46px;
+  width: 100%;
+  height: var(--card-height);
   display: flex;
   align-items: center;
   overflow: hidden;
@@ -234,7 +278,11 @@ const STYLES = `
 .hidden { display: none !important; }
 [hidden] { display: none !important; }
 @media (max-width: 560px) {
-  .search-wrap { top: clamp(96px, 20vh, 190px); padding: 0 12px; }
+  .search-wrap { --card-top: clamp(96px, 20vh, 190px); width: calc(100% - 24px); }
+  .search-wrap { gap: 8px; }
+  .search-name { font-size: 28px; }
+  .search-time { font-size: 16px; }
+  .search-date { font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .search-submit, .search-card, .search-engine { transition: none; }
@@ -243,6 +291,8 @@ const STYLES = `
 
 interface SearchRefs {
   root: HTMLDivElement;
+  wrap: HTMLDivElement;
+  header: ReturnType<typeof createSearchHeader>;
   card: HTMLFormElement;
   input: HTMLInputElement;
   clear: HTMLButtonElement;
@@ -283,6 +333,7 @@ class SearchPlugin {
     this.ctx = ctx;
     this.config = normalizeSearchConfig(ctx.config.search);
     this.applyConfig();
+    this.reportArea();
     this.migrateLegacyConfig();
   }
 
@@ -293,6 +344,7 @@ class SearchPlugin {
     this.dismissOverlay?.();
     this.dismissOverlay = null;
     this.overlay?.dispose();
+    this.refs?.header.stop();
     this.reportArea.cancel();
     document.removeEventListener('keydown', this.onDocumentKeyDown, true);
     window.removeEventListener('resize', this.onWindowResize);
@@ -328,7 +380,8 @@ class SearchPlugin {
     clear.append(svgIcon('close'));
     clear.hidden = true;
     card.append(engineButton, input, clear, submit);
-    wrap.append(card);
+    const header = createSearchHeader();
+    wrap.append(header.name, header.clock, card);
 
     const menu = el('div', 'engine-menu');
     menu.id = 'engine-menu';
@@ -337,7 +390,7 @@ class SearchPlugin {
     root.append(wrap, menu);
     this.container.append(root);
 
-    this.refs = { root, card, input, clear, engineButton, menu };
+    this.refs = { root, wrap, header, card, input, clear, engineButton, menu };
 
     this.overlay = createOverlay(menu, {
       onToggle: (open) => {
@@ -400,7 +453,8 @@ class SearchPlugin {
 
   private applyConfig(): void {
     if (!this.refs) return;
-    this.refs.card.style.setProperty('--search-text', this.config.textColor);
+    this.refs.header.update(this.config);
+    this.refs.wrap.style.setProperty('--search-text', this.config.textColor);
     this.refs.card.style.setProperty('--search-border', this.config.borderColor);
     this.refs.card.style.setProperty('--search-background', this.config.backgroundColor);
     this.refs.input.placeholder = this.config.placeholder;
@@ -523,7 +577,7 @@ class SearchPlugin {
 
   private reportCurrentArea(): void {
     if (this.destroyed || !this.refs) return;
-    const rect = this.refs.card.getBoundingClientRect();
+    const rect = this.refs.wrap.getBoundingClientRect();
     this.ctx.reportWorkArea({
       x: Math.round(rect.x),
       y: Math.round(rect.y),

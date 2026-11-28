@@ -34,6 +34,13 @@ export const SEARCH_ENGINES: readonly SearchEngineDefinition[] = [
 ];
 
 export const DEFAULT_PLACEHOLDER = '请输入搜索内容';
+export const DEFAULT_SEARCH_HEADER = {
+  siteName: '我的起始页',
+  showClock: true,
+  showSeconds: true,
+  showDate: true,
+};
+
 export const DEFAULT_SEARCH_COLORS = {
   textColor: '#ffffff',
   borderColor: '#ffffffad',
@@ -45,7 +52,9 @@ function normalizeColor(raw: unknown, fallback: string): string {
   return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value) ? value : fallback;
 }
 
-export interface SearchConfig extends Record<keyof typeof DEFAULT_SEARCH_COLORS, string> {
+type SearchHeaderConfig = typeof DEFAULT_SEARCH_HEADER;
+
+export interface SearchConfig extends SearchHeaderConfig, Record<keyof typeof DEFAULT_SEARCH_COLORS, string> {
   engine: SearchEngineId;
   customEngines: SearchEngineDefinition[];
   placeholder: string;
@@ -58,6 +67,7 @@ export function createDefaultSearchConfig(): SearchConfig {
     customEngines: [],
     placeholder: DEFAULT_PLACEHOLDER,
     openInNewTab: false,
+    ...DEFAULT_SEARCH_HEADER,
     ...DEFAULT_SEARCH_COLORS,
   };
 }
@@ -90,6 +100,10 @@ export function normalizeSearchConfig(raw: unknown): SearchConfig {
     customEngines,
     placeholder: trimTo(asString(source.placeholder, defaults.placeholder), 60) || defaults.placeholder,
     openInNewTab: typeof source.openInNewTab === 'boolean' ? source.openInNewTab : defaults.openInNewTab,
+    siteName: trimTo(asString(source.siteName, defaults.siteName), LIMITS.nameLength),
+    showClock: typeof source.showClock === 'boolean' ? source.showClock : defaults.showClock,
+    showSeconds: typeof source.showSeconds === 'boolean' ? source.showSeconds : defaults.showSeconds,
+    showDate: typeof source.showDate === 'boolean' ? source.showDate : defaults.showDate,
     textColor: normalizeColor(source.textColor, defaults.textColor),
     borderColor: normalizeColor(source.borderColor, defaults.borderColor),
     backgroundColor: normalizeColor(source.backgroundColor, defaults.backgroundColor),
