@@ -32,11 +32,11 @@ ${SEARCH_LAYOUT}
 .nav .site-card,.nav .add-tile {
   box-sizing:border-box; min-width:0; width:100%; min-height:70px; display:flex; align-items:center; gap:12px; padding:10px 12px; text-align:start;
   pointer-events:auto; border:0; border-radius:var(--sp-radius,12px); background:var(--card-color,var(--card-background)); color:var(--site-text-color);
-  -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+  -webkit-backdrop-filter:blur(var(--card-blur,3px)); backdrop-filter:blur(var(--card-blur,3px));
 }
 .nav .site-card { --card-halo:0 0 14px 4px rgb(64 57 76 / 42%); }
-.nav .site-card:focus-visible { outline:none; box-shadow:var(--card-halo); }
-@media (hover:hover) { .nav .site-card:hover { box-shadow:var(--card-halo); } }
+.nav .site-card:focus-visible { --card-blur:16px; outline:none; box-shadow:var(--card-halo); }
+@media (hover:hover) { .nav .site-card:hover { --card-blur:16px; box-shadow:var(--card-halo); } }
 @media (forced-colors:active) { .nav .site-card:focus-visible { outline:2px solid Highlight; } }
 .nav .add-tile { justify-content:center; gap:6px; border:1px dashed #ffffff55; font-size:13px; }
 .nav .add-tile:hover,.nav .add-group:hover,.nav .group-action:hover,.nav .edit-toggle:hover { border-color:currentColor; }
