@@ -1,6 +1,7 @@
 import { HttpStartpageApi } from './core/http';
 import { StartpageHostRuntime } from './core/host';
 import { applyInitialTheme } from './core/theme';
+import { mountLazySystemLayer } from './ui/lazy-system-layer';
 
 async function main(): Promise<void> {
   let storage: Storage | null = null;
@@ -10,19 +11,15 @@ async function main(): Promise<void> {
   const api = new HttpStartpageApi();
   const host = new StartpageHostRuntime({ api, root, storage });
   api.setUnauthorizedHandler(() => host.handleUnauthorized());
-  let loadingUi = false;
-  async function ensureSystemLayer() {
-    if (loadingUi || host.hasSystemLayer()) return;
-    loadingUi = true;
-    try {
-      const ui = await import('./ui/index');
-      if (host.getState().phase !== 'auth-required') host.attachSystemLayer(ui.mountSystemLayer({ host }));
-    } catch (error) {
-      console.error('[startpage] 系统设置界面加载失败', error);
-    } finally { loadingUi = false; }
-  }
+  let ui: ReturnType<typeof mountLazySystemLayer> | undefined;
   host.subscribe(({ phase }) => {
-    if (phase === 'ready' || phase === 'fatal') void ensureSystemLayer();
+    if (phase === 'auth-required') { ui = undefined; return; }
+    if (phase !== 'ready' && phase !== 'fatal') return;
+    if (!host.hasSystemLayer()) {
+      ui = mountLazySystemLayer({ host });
+      host.attachSystemLayer(ui);
+    }
+    if (phase === 'fatal') ui?.preload();
   });
   try {
     await host.init();
@@ -30,7 +27,6 @@ async function main(): Promise<void> {
   } catch (error) {
     if (host.getState().phase === 'auth-required') return;
     console.error('[startpage] 启动失败', error);
-    await ensureSystemLayer();
     if (!host.hasSystemLayer()) {
       const notice = document.createElement('p');
       notice.setAttribute('role', 'alert');

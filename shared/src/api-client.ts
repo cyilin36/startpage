@@ -3,6 +3,7 @@
  * 定义在此处便于以假实现进行单元测试。
  */
 import type {
+  BootstrapResponse,
   MirrorResponse,
   NavPutResponse,
   PluginStorageGetResponse,
@@ -36,6 +37,7 @@ export class ApiError extends Error {
 }
 
 export interface StartpageApi {
+  bootstrap?(): Promise<BootstrapResponse>;
   authStatus(): Promise<AuthState>;
   login(password: string): Promise<AuthState>;
   logout(): Promise<void>;

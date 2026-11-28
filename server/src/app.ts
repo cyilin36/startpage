@@ -456,12 +456,17 @@ async function routeRequest(
     return;
   }
 
-  if (pathname === '/api/auth/status') {
+  if (pathname === '/api/auth/status' || pathname === '/api/bootstrap') {
     if (method !== 'GET') methodNotAllowed(['GET']);
     const current = await auth.authState(token);
-    sendJson(res, 200, current.required && !current.authenticated
-      ? { ...current, loginPlugins: store.getLoginPlugins() }
-      : withPreviewScope(current, token));
+    const status = current.authenticated
+      ? withPreviewScope(current, token)
+      : { ...current, loginPlugins: store.getLoginPlugins() };
+    if (pathname === '/api/bootstrap') {
+      sendJson(res, 200, current.authenticated ? { auth: status, state: store.getState() } : { auth: status });
+    } else {
+      sendJson(res, 200, status);
+    }
     return;
   }
 

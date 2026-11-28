@@ -176,6 +176,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private readonly settingsListeners = new Set<() => void>();
 
   private serverState: ServerState | null = null;
+  /** 首次启动的一次性状态；旧鉴权轮次不得复用。 */
+  private bootstrapState?: { generation: number; state: ServerState };
   private phase: HostPhase = 'booting';
   private auth: AuthState = { required: false, authenticated: false, method: 'none' };
   private safeMode = false;
@@ -402,15 +404,23 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   /** 读取鉴权状态与安全模式；需要登录时 phase 进入 auth-required。 */
   async init(): Promise<void> {
+    const generation = this.authGeneration;
+    this.bootstrapState = undefined;
     this.safeMode = resolveSafeMode(this.storage, resolveLocationSearch());
     this.phase = 'booting';
     this.error = undefined;
     this.notify();
     try {
-      this.auth = await this.api.authStatus();
+      const result = this.api.bootstrap
+        ? await this.api.bootstrap()
+        : { auth: await this.api.authStatus(), state: undefined };
+      if (generation !== this.authGeneration) return;
+      this.auth = result.auth;
+      if (result.auth.authenticated && result.state) this.bootstrapState = { generation, state: result.state };
     } catch (error) {
+      if (generation !== this.authGeneration) return;
       this.phase = 'fatal';
-      this.error = `获取鉴权状态失败：${errorMessage(error)}`;
+      this.error = `获取启动状态失败：${errorMessage(error)}`;
       this.notify();
       throw error;
     }
@@ -431,7 +441,9 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         this.dismissPreview();
         this.removePreview = showNavPreview(this.root, this.previewStorage, scope);
       }
-      const state = await this.api.getState();
+      const initial = this.bootstrapState;
+      this.bootstrapState = undefined;
+      const state = initial?.generation === generation ? initial.state : await this.api.getState();
       if (generation !== this.authGeneration) return;
       this.applyServerState(state);
       if (!state.plugins.some(entry => entry.enabled && entry.id === 'builtin-nav' && entry.entry === '/plugins/builtin-nav.js')) this.dismissPreview();
@@ -441,6 +453,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       this.phase = 'ready';
       this.notify();
     } catch (error) {
+      if (generation !== this.authGeneration) return;
       if (error instanceof ApiError && error.status === 401) {
         this.handleUnauthorized();
       } else {
@@ -456,6 +469,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   /** 401 统一处理入口（HTTP 客户端与主流程均可调用）。 */
   private async enterLocked(auth?: AuthState): Promise<void> {
+    this.bootstrapState = undefined;
     this.dismissPreview();
     clearNavPreview(this.previewStorage);
     const generation = ++this.authGeneration;

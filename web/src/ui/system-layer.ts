@@ -5,13 +5,13 @@
  * `host.openSettings` / `host.closeSettings`。系统层只依赖 `StartpageHost` 门面，
  * 不直接访问服务端接口，也不参与插件叠放与冲突检测。
  */
-import { SYSTEM_LAYER_Z_INDEX } from '@shared';
-import type { HostState, SettingsPanelId } from '@shared';
+import { mountSettingsChrome } from './settings-chrome';
+import type { SettingsPanelId } from '@shared';
 import type { SystemLayerDeps, SystemLayerHandle } from '@shared';
 import { createConfirmController } from './confirm';
 import type { ConfirmController } from './confirm';
 import type { Panel, PanelFactory, UiContext } from './context';
-import { el, gearIcon } from './dom';
+import { el } from './dom';
 import { createAboutPanel } from './panels/about';
 import { createConflictsPanel } from './panels/conflicts';
 import { createDataPanel } from './panels/data';
@@ -52,44 +52,23 @@ function focusableWithin(container: HTMLElement): HTMLElement[] {
 }
 
 export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
+  const chrome = mountSettingsChrome(deps);
+  const dialog = mountSettingsDialog(deps, chrome);
+  chrome.fab.addEventListener('click', () => dialog.open());
+  return { ...dialog, destroy() { dialog.destroy(); chrome.destroy(); } };
+}
+
+export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: ReturnType<typeof mountSettingsChrome>): SystemLayerHandle {
   const { host } = deps;
   acquireStyles(document);
 
   const mountId = (mountSequence += 1);
 
-  const root = el('div', 'sp-root');
-  root.dataset.spRoot = '';
-  root.style.zIndex = String(SYSTEM_LAYER_Z_INDEX);
-
-  const fab = el('button', 'sp-fab');
-  fab.type = 'button';
-  fab.dataset.action = 'open-settings';
-  fab.setAttribute('aria-label', '打开设置');
-  fab.setAttribute('aria-haspopup', 'dialog');
-  fab.setAttribute('aria-expanded', 'false');
-  fab.title = '设置';
-  fab.appendChild(gearIcon());
-  const conflictDot = el('span', 'sp-fab-dot');
-  conflictDot.hidden = true;
-  conflictDot.setAttribute('aria-hidden', 'true');
-  fab.appendChild(conflictDot);
-
   const toastsContainer = el('div', 'sp-toasts');
   toastsContainer.setAttribute('aria-live', 'polite');
   const toasts: ToastService = createToastService(toastsContainer);
 
-  root.append(fab, toastsContainer);
-  (document.body ?? document.documentElement).appendChild(root);
-
-  // 仅公开实际占用的宽度，设置页样式令牌仍限定在系统层内。
-  const occupiedWidth = '--sp-system-fab-width';
-  const reportFabWidth = () => {
-    const width = fab.offsetWidth;
-    if (width) document.documentElement.style.setProperty(occupiedWidth, `${width}px`);
-  };
-  const fabObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(reportFabWidth) : null;
-  fabObserver?.observe(fab);
-  reportFabWidth();
+  root.append(toastsContainer);
 
   let overlay: HTMLElement | null = null;
   let dialog: HTMLElement | null = null;
@@ -115,17 +94,6 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
     refresh: () => refreshActive(),
     close: () => closeModal(),
   };
-
-  function syncChrome(state: HostState): void {
-    const conflicts = state.conflicts?.conflicts.length ?? 0;
-    conflictDot.hidden = conflicts === 0;
-    const label = conflicts > 0 ? `打开设置（${conflicts} 项标识冲突）` : '打开设置';
-    fab.setAttribute('aria-label', label);
-    fab.title = conflicts > 0 ? `设置 · ${conflicts} 项标识冲突` : '设置';
-    fab.dataset.conflicts = String(conflicts);
-    root.dataset.spTheme = state.theme;
-    root.dataset.spSafeMode = String(state.safeMode);
-  }
 
   function getPanel(id: SettingsPanelId): Panel {
     const existing = panels.get(id);
@@ -154,7 +122,6 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
       content.replaceChildren(panel.element);
     }
     const state = host.getState();
-    syncChrome(state);
     panel.refresh(state);
     panel.activate?.(state);
   }
@@ -162,7 +129,6 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
   function refreshActive(): void {
     if (destroyed) return;
     const state = host.getState();
-    syncChrome(state);
     if (!isOpen) return;
     panels.get(activePanelId)?.refresh(state);
   }
@@ -338,9 +304,8 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
     panels.clear();
     confirm?.destroy();
     toasts.destroy();
-    fabObserver?.disconnect();
-    document.documentElement.style.removeProperty(occupiedWidth);
-    root.remove();
+    overlay?.remove();
+    toastsContainer.remove();
     if (isOpen) {
       isOpen = false;
       if (previousOverflow !== null) {
@@ -350,17 +315,10 @@ export function mountSystemLayer(deps: SystemLayerDeps): SystemLayerHandle {
     releaseStyles(document);
   }
 
-  fab.addEventListener('click', () => {
-    openModal();
-  });
-
   const unsubscribe = host.subscribe((state) => {
     if (destroyed) return;
-    syncChrome(state);
     if (isOpen) panels.get(activePanelId)?.refresh(state);
   });
-
-  syncChrome(host.getState());
 
   return {
     open(panel?: SettingsPanelId): void {

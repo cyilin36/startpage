@@ -9,13 +9,13 @@
  * 前端路由（无扩展名的路径）回退 `index.html` 并返回 200；`/api/*` 不进入此模块。
  */
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { APP_NAME } from '@shared';
+import { APP_NAME, BUILTIN_PLUGINS } from '@shared';
 import { HttpError, sendBytes } from './http';
 import type { EmbeddedAssets } from './types';
-import { mimeForExtension } from './util';
+import { mimeForExtension, sha256Hex } from './util';
 
 const EMBEDDED_PREFIX = 'web/';
 const INDEX_FILE = 'index.html';
@@ -141,6 +141,20 @@ export class StaticHandler {
 
     const exact = await this.resolveExact(rel, isDir);
     if (exact) {
+      // 仅固定内置入口做内容验证；其余资源保留原有缓存和流式传输策略。
+      if (BUILTIN_PLUGINS.some(plugin => plugin.entry === `/${exact.rel}`)) {
+        const data = exact.source === 'file' ? await readFile(exact.filePath) : exact.data;
+        const etag = `"${sha256Hex(data)}"`;
+        const headers = { 'Cache-Control': 'no-cache', ETag: etag };
+        const validators = req.headers['if-none-match'];
+        if (validators?.trim() === '*' || validators?.split(',').some(tag => tag.trim().replace(/^W\//, '') === etag)) {
+          res.writeHead(304, headers);
+          res.end();
+        } else {
+          sendBytes(res, 200, data, 'text/javascript; charset=utf-8', { headers, head });
+        }
+        return;
+      }
       await this.sendResolved(res, exact, head, isDir);
       return;
     }

@@ -3,7 +3,7 @@
  *
  * 约定：
  * - 全部接口以 `/api` 为前缀，请求与响应均为 JSON（图标代理除外）。
- * - 除 `health`、`auth/*`、`icons/*` 外，均要求已通过鉴权；未通过返回 401。
+ * - `bootstrap` 只向已通过鉴权的会话返回业务状态；普通受保护接口未通过鉴权时返回 401。
  * - 失败响应统一为 `{ ok: false, error: string, details?: string[] }`。
  */
 import type {
@@ -21,6 +21,7 @@ import type {
 } from './types';
 
 export const API_ROUTES = {
+  bootstrap: '/api/bootstrap',
   health: '/api/health',
   authStatus: '/api/auth/status',
   authLogin: '/api/auth/login',
@@ -46,6 +47,12 @@ export const API_ROUTES = {
   navImport: '/api/nav/import',
   iconProxy: (url: string) => `/api/icons/proxy?url=${encodeURIComponent(url)}`,
 } as const;
+
+export interface BootstrapResponse {
+  auth: AuthState;
+  /** 仅在服务端确认当前会话可访问时返回。 */
+  state?: ServerState;
+}
 
 export interface HealthResponse {
   ok: true;

@@ -10,6 +10,7 @@
 import { API_ROUTES, ApiError } from '@shared';
 import type {
   AuthState,
+  BootstrapResponse,
   GlobalConfigPackage,
   ImportMode,
   ImportResult,
@@ -187,6 +188,20 @@ export class HttpStartpageApi implements StartpageApi {
       init.body = JSON.stringify(body);
     }
     return this.request<T>(path, init);
+  }
+
+  async bootstrap(): Promise<BootstrapResponse> {
+    let payload: unknown;
+    try {
+      payload = await this.request<unknown>(`${API_ROUTES.bootstrap}?navPreview=1`);
+    } catch (error) {
+      // 新前端配旧服务端时回退；鉴权和网络错误仍按原流程处理。
+      if (error instanceof ApiError && error.status === 404) return { auth: await this.authStatus() };
+      throw error;
+    }
+    const auth = unwrapAuth(payload);
+    if (!auth.authenticated) return { auth };
+    return { auth, state: unwrapServerState(payload) };
   }
 
   async authStatus(): Promise<AuthState> {
