@@ -291,7 +291,7 @@ export class HttpStartpageApi implements StartpageApi {
     if (isRecord(payload) && typeof payload.ok === 'boolean') {
       return payload as unknown as NavPutResponse;
     }
-    return { ok: true };
+    throw new ApiError('服务端未确认导航数据已保存', 200);
   }
 
   async mirrorPlugin(source: string): Promise<MirrorResponse> {
