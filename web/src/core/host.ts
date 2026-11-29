@@ -536,14 +536,10 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   async logout(): Promise<void> {
+    await this.api.logout();
     ++this.authGeneration;
     this.dismissPreview();
     clearNavPreview(this.previewStorage);
-    try {
-      await this.api.logout();
-    } catch (error) {
-      console.error('[startpage] 注销请求失败', error);
-    }
     this.started = false;
     await this.teardownRuntimes();
     // 以服务端鉴权状态为准：仍有密码时进入登录流程；未启用密码时直接重新装载。
