@@ -26,6 +26,7 @@ import type {
 } from '@shared';
 import { faviconRef, retainedHashes, SettingsAssets } from './wallpaper-assets';
 import type { AuthFile } from './types';
+import { normalizeBackgroundConfig } from '../../plugins/builtin-background/src/model';
 import {
   ICON_CACHE_EXTENSIONS,
   cloneJson,
@@ -158,13 +159,20 @@ export class DataStore {
   }
 
   /** 首屏只投影有效的内置标签外观，不复制导航、设置文件或第三方配置。 */
-  getTabAppearance(): { title?: string; icon?: { assetUrl: string; type: string } } {
+  getIndexAppearance() {
     const entry = this.state.settings.pluginSettings['builtin-background'];
     if (!entry?.enabled || !this.state.plugins.some(plugin =>
       plugin.id === 'builtin-background' && plugin.enabled && plugin.source === 'builtin')) return {};
     const title = typeof entry.data.tabTitle === 'string' ? entry.data.tabTitle.trim() : '';
     const icon = faviconRef(this.state);
-    return { ...(title && { title }), ...(icon && { icon: { assetUrl: icon.assetUrl, type: icon.type } }) };
+    const config = normalizeBackgroundConfig({ ...(isPlainObject(entry.data.background) ? entry.data.background : {}), image: entry.data.imageFile });
+    // 只投影可单独加载的图片，不把旧版内联上传内容写回 HTML。
+    const src = config.image ? ('assetUrl' in config.image ? config.image.assetUrl : '') : config.imageUrl;
+    return {
+      ...(title && { title }),
+      ...(icon && { icon: { assetUrl: icon.assetUrl, type: icon.type } }),
+      ...(src && config.type === 'image' && { wallpaper: { src, blur: config.blur, overlay: config.overlay } }),
+    };
   }
 
   /** 导出快照与文件读取处于同一状态事务，不会读到已替换的图片。 */

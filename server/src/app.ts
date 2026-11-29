@@ -442,7 +442,7 @@ async function routeRequest(
     if (method !== 'GET' && method !== 'HEAD') methodNotAllowed(['GET', 'HEAD']);
     await deps.staticAssets.serve(req, res, pathname, async () => {
       const session = await auth.authState(token);
-      return { protectedPage: session.required, ...(session.authenticated ? store.getTabAppearance() : {}) };
+      return { protectedPage: session.required, ...(session.authenticated ? store.getIndexAppearance() : {}) };
     });
     return;
   }

@@ -11,9 +11,12 @@
         --sp-wallpaper-fallback: #363636;
         background-color: var(--sp-wallpaper-fallback);
       }
+      #sp-initial-wallpaper { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+      #sp-initial-wallpaper > div { position: absolute; inset: 0; }
     </style>
   </head>
   <body>
+    <template id="sp-wallpaper-slot"></template>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

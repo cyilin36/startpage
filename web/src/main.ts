@@ -18,6 +18,7 @@ async function main(): Promise<void> {
     if (initialTabPending && phase !== 'booting') {
       initialTabPending = false;
       discardInitialTab(document);
+      document.getElementById('sp-initial-wallpaper')?.remove();
     }
     if (phase === 'auth-required') { ui = undefined; return; }
     if (phase !== 'ready' && phase !== 'fatal') return;

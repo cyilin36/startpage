@@ -78,10 +78,14 @@ const plugin: PluginModule = {
   mount(container, ctx) {
     ensurePositioned(container);
     injectStyles(container, STYLES);
-    const root = el('div', 'bg-root');
+    // 复用文档首次绘制的图层；插件仍独立支持纯静态部署。
+    const initial = container.ownerDocument.getElementById('sp-initial-wallpaper');
+    const root = initial ?? el('div');
+    root.removeAttribute('id');
+    root.className = 'bg-root';
     root.setAttribute('aria-hidden', 'true');
-    const layer = el('div', 'bg-layer');
-    const overlay = el('div', 'bg-overlay');
+    const layer = initial?.querySelector<HTMLElement>('.bg-layer') ?? el('div', 'bg-layer');
+    const overlay = initial?.querySelector<HTMLElement>('.bg-overlay') ?? el('div', 'bg-overlay');
     root.append(layer, overlay);
     container.append(root);
     view = { root, layer, overlay, tab: createTabAppearance(container.ownerDocument) };

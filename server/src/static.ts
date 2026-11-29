@@ -24,6 +24,7 @@ interface IndexAppearance {
   protectedPage: boolean;
   title?: string;
   icon?: { assetUrl: string; type: string };
+  wallpaper?: { src: string; blur: number; overlay: number };
 }
 
 const titleSlot = '<title id="sp-tab-title">起始页</title>';
@@ -32,7 +33,19 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-function renderIndex(html: string, { title, icon }: IndexAppearance): string {
+function renderIndex(html: string, { title, icon, wallpaper }: IndexAppearance): string {
+  const previewSlot = '<template id="sp-wallpaper-slot"></template>';
+  if (wallpaper && html.includes(previewSlot)) {
+    const { src, blur, overlay } = wallpaper;
+    // HTML 属性与 CSS 字符串分别转义。模糊与遮罩同正式图层，从首帧生效。
+    const cssUrl = escapeHtml(src.replace(/[\\"\n\r\f]/g, ch => `\\${ch.charCodeAt(0).toString(16)} `));
+    html = html.replace(previewSlot, () => `<div id="sp-initial-wallpaper" aria-hidden="true" inert>` +
+      `<div class="bg-layer" style="background-image:url(&quot;${cssUrl}&quot;);` +
+      `background-size:cover;background-position:center;background-repeat:no-repeat;` +
+      (blur ? `filter:blur(${blur}px);transform:scale(1.08);` : '') + `"></div>` +
+      `<div class="bg-overlay" style="background-color:rgba(0,0,0,${overlay})"></div></div>`);
+  }
+
   // 只替换应用自带的静态占位，不解析或修改其他 HTML 文档。
   return html.replace(titleSlot, () => {
     const label = title ? `<title id="sp-tab-title" data-sp-default-title="起始页">${escapeHtml(title)}</title>` : titleSlot;
