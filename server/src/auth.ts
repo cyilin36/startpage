@@ -1,5 +1,5 @@
 /**
- * 鉴权：scrypt 密码散列、HMAC 签名会话 Cookie、Bearer 兼容、登录失败限速。
+ * 鉴权：scrypt 密码散列、HMAC 签名会话 Cookie、Bearer 兼容。
  *
  * 会话无服务端存储：Cookie 值为 `v1.<payload>.<hmac>`，payload 内含签发与过期时间，
  * 签名密钥保存在 `auth.json`，因此重启服务后已登录会话仍然有效。
@@ -8,8 +8,8 @@ import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } fr
 import type { ScryptOptions } from 'node:crypto';
 import { SESSION_COOKIE } from '@shared';
 import type { AuthState } from '@shared';
-import type { AppOptions, LoginRateLimitOptions } from './config';
-import { DEFAULT_LOGIN_RATE_LIMIT, SESSION_TTL_MS } from './config';
+import type { AppOptions } from './config';
+import { SESSION_TTL_MS } from './config';
 import { HttpError } from './http';
 import type { DataStore } from './store';
 import type { AuthFile, StoredPassword } from './types';
@@ -102,56 +102,6 @@ export function buildClearSessionCookie(secure: boolean): string {
   return parts.join('; ');
 }
 
-/** 登录失败限速：窗口内失败达到阈值后封禁一段时间。 */
-export class LoginRateLimiter {
-  private readonly attempts = new Map<string, { failures: number[]; blockedUntil: number }>();
-  private readonly options: LoginRateLimitOptions;
-
-  constructor(options: LoginRateLimitOptions = DEFAULT_LOGIN_RATE_LIMIT) {
-    this.options = options;
-  }
-
-  /** 返回需要等待的秒数；null 表示允许尝试。 */
-  retryAfter(ip: string, now: number = Date.now()): number | null {
-    const entry = this.attempts.get(ip);
-    if (!entry) return null;
-    if (entry.blockedUntil > now) {
-      return Math.max(1, Math.ceil((entry.blockedUntil - now) / 1000));
-    }
-    if (entry.blockedUntil > 0) {
-      entry.blockedUntil = 0;
-      entry.failures = [];
-    }
-    entry.failures = entry.failures.filter((at) => now - at < this.options.windowMs);
-    return null;
-  }
-
-  recordFailure(ip: string, now: number = Date.now()): void {
-    const entry = this.attempts.get(ip) ?? { failures: [], blockedUntil: 0 };
-    entry.failures = entry.failures.filter((at) => now - at < this.options.windowMs);
-    entry.failures.push(now);
-    if (entry.failures.length >= this.options.maxFailures) {
-      entry.blockedUntil = now + this.options.blockMs;
-      entry.failures = [];
-    }
-    this.attempts.set(ip, entry);
-    this.prune(now);
-  }
-
-  recordSuccess(ip: string): void {
-    this.attempts.delete(ip);
-  }
-
-  private prune(now: number): void {
-    if (this.attempts.size <= 512) return;
-    for (const [ip, entry] of this.attempts) {
-      if (entry.blockedUntil <= now && entry.failures.length === 0) {
-        this.attempts.delete(ip);
-      }
-    }
-  }
-}
-
 export type LoginResult =
   | { ok: true; token: string; auth: AuthState }
   | { ok: false; error: string };
@@ -159,15 +109,11 @@ export type LoginResult =
 export class AuthManager {
   private readonly store: DataStore;
   private readonly options: AppOptions;
-  private readonly rateLimiter: LoginRateLimiter;
   private secretPromise: Promise<string> | null = null;
 
   constructor(store: DataStore, options: AppOptions) {
     this.store = store;
     this.options = options;
-    this.rateLimiter = new LoginRateLimiter(
-      options.loginRateLimit ?? DEFAULT_LOGIN_RATE_LIMIT,
-    );
   }
 
   private now(): number {
@@ -187,19 +133,6 @@ export class AuthManager {
     }
     const authenticated = token ? await this.verifySession(token) : false;
     return { required: true, authenticated, method: 'password' };
-  }
-
-  /** 登录失败限速查询；返回等待秒数或 null。 */
-  loginRetryAfter(ip: string): number | null {
-    return this.rateLimiter.retryAfter(ip, this.now());
-  }
-
-  recordLoginFailure(ip: string): void {
-    this.rateLimiter.recordFailure(ip, this.now());
-  }
-
-  recordLoginSuccess(ip: string): void {
-    this.rateLimiter.recordSuccess(ip);
   }
 
   /**

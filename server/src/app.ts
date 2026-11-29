@@ -51,7 +51,6 @@ import {
   HttpError,
   applySecurityHeaders,
   extractSessionToken,
-  getRequestIp,
   readJsonBody,
   sendBytes,
   sendError,
@@ -484,19 +483,8 @@ async function routeRequest(
       sendJson(res, 200, { ok: true, auth: withPreviewScope(current, null) });
       return;
     }
-    const ip = getRequestIp(req, options.trustProxy);
-    const retryAfter = auth.loginRetryAfter(ip);
-    if (retryAfter !== null) {
-      throw new HttpError(429, `登录尝试过于频繁，请 ${retryAfter} 秒后再试`, {
-        headers: { 'Retry-After': String(retryAfter) },
-      });
-    }
     const result = await auth.login(body.password);
-    if (!result.ok) {
-      auth.recordLoginFailure(ip);
-      throw new HttpError(401, result.error);
-    }
-    auth.recordLoginSuccess(ip);
+    if (!result.ok) throw new HttpError(401, result.error);
     sendJson(
       res,
       200,

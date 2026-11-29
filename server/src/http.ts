@@ -167,17 +167,6 @@ export function extractSessionToken(req: IncomingMessage): string | null {
   return null;
 }
 
-/** 客户端 IP；仅在 trustProxy 时读取 X-Forwarded-For。 */
-export function getRequestIp(req: IncomingMessage, trustProxy: boolean): string {
-  if (trustProxy) {
-    const raw = req.headers['x-forwarded-for'];
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    const first = value?.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return req.socket?.remoteAddress ?? 'unknown';
-}
-
 /**
  * 读取 JSON 请求体：上限 8MB、解析失败 400、超限 413。
  * 超限时不再消费数据（由调用方的响应关闭连接），保证错误响应能发出。

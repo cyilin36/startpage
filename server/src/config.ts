@@ -23,22 +23,6 @@ export const MIRROR_TIMEOUT_MS = 15_000;
 /** 会话有效期。 */
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** 登录失败限速参数。 */
-export interface LoginRateLimitOptions {
-  /** 窗口期内允许的失败次数。 */
-  maxFailures: number;
-  /** 统计窗口。 */
-  windowMs: number;
-  /** 触发后封禁时长。 */
-  blockMs: number;
-}
-
-export const DEFAULT_LOGIN_RATE_LIMIT: LoginRateLimitOptions = {
-  maxFailures: 5,
-  windowMs: 60_000,
-  blockMs: 5 * 60_000,
-};
-
 /** 服务端全部可配置项。`createApp` / `startServer` 接受其部分字段覆盖环境变量。 */
 export interface AppOptions {
   /** 数据目录：state.json、auth.json、plugins/、icons/、plugin-storage/。 */
@@ -55,7 +39,7 @@ export interface AppOptions {
   envPassword?: string;
   /** STARTPAGE_AUTH=off：完全关闭鉴权。 */
   authDisabled: boolean;
-  /** STARTPAGE_TRUST_PROXY=1：信任 X-Forwarded-For。 */
+  /** STARTPAGE_TRUST_PROXY=1：信任 X-Forwarded-Proto。 */
   trustProxy: boolean;
   /**
    * SEA 内嵌资源读取器；默认惰性加载 `node:sea`。
@@ -64,8 +48,6 @@ export interface AppOptions {
   embeddedAssets?: EmbeddedAssets | null;
   /** 注入 fetch 实现，便于测试。 */
   fetchImpl?: typeof fetch;
-  /** 登录失败限速参数。 */
-  loginRateLimit?: LoginRateLimitOptions;
   /** 当前时间（毫秒），便于测试。 */
   now?: () => number;
   /** 注入 git 拉取实现，便于测试；默认使用系统 git 命令。 */
@@ -97,7 +79,6 @@ export function loadEnvOptions(
     ...(envPassword ? { envPassword } : {}),
     authDisabled,
     trustProxy: (env.STARTPAGE_TRUST_PROXY ?? '').trim() === '1',
-    loginRateLimit: { ...DEFAULT_LOGIN_RATE_LIMIT },
     now: Date.now,
   };
 }
