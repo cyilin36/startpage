@@ -34,6 +34,9 @@ export function buildConfigPackage(state: ServerState, now = new Date()): Global
         { ...entry.data },
       ]),
     ),
+    disabledPluginSettings: Object.entries(state.settings.pluginSettings)
+      .filter(([, entry]) => !entry.enabled)
+      .map(([id]) => id),
     data: {
       nav: JSON.parse(JSON.stringify(state.nav)) as NavData,
     },
@@ -123,6 +126,14 @@ export function validateConfigPackage(raw: unknown): ConfigPackageValidation {
 
   const plugins = normalizePluginEntries(raw.plugins, errors, warnings);
   const pluginConfigs = normalizePluginConfigs(raw.pluginConfigs, warnings);
+  let disabledPluginSettings: string[] = [];
+  if (raw.disabledPluginSettings !== undefined) {
+    if (!Array.isArray(raw.disabledPluginSettings) || !raw.disabledPluginSettings.every(id => typeof id === 'string')) {
+      errors.push('disabledPluginSettings 必须是字符串数组');
+    } else {
+      disabledPluginSettings = [...raw.disabledPluginSettings];
+    }
+  }
 
   const data = raw.data;
   if (!isPlainObject(data)) {
@@ -153,6 +164,7 @@ export function validateConfigPackage(raw: unknown): ConfigPackageValidation {
         typeof raw.exportedAt === 'string' && raw.exportedAt ? raw.exportedAt : new Date().toISOString(),
       plugins,
       pluginConfigs,
+      disabledPluginSettings,
       data: { nav },
     },
   };

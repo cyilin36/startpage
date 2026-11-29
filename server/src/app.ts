@@ -354,16 +354,13 @@ async function applyImport(
 
   assertNavSize(pkg.data.nav);
   const normalizedPlugins = ensureBaseLayerPlugins(normalizePlugins(nextPlugins));
-  const importedConfigs: Record<string, PluginConfig> = {};
-  for (const [id, config] of Object.entries(pkg.pluginConfigs)) {
-    importedConfigs[id] = config;
-  }
+  const disabledSettings = new Set(pkg.disabledPluginSettings);
   const settings = normalizeSettingsData(
     {
       version: 1,
       pluginOrder: derivePluginOrder(normalizedPlugins),
       pluginSettings: Object.fromEntries(
-        Object.entries(importedConfigs).map(([id, data]) => [id, { enabled: true, data }]),
+        Object.entries(pkg.pluginConfigs).map(([id, data]) => [id, { enabled: !disabledSettings.has(id), data }]),
       ),
     },
     undefined,

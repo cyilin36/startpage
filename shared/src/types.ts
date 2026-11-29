@@ -433,6 +433,8 @@ export interface GlobalConfigPackage {
   exportedAt: string;
   plugins: PluginEntry[];
   pluginConfigs: Record<string, PluginConfig>;
+  /** 旧备份缺少此字段时按原先行为启用设置。 */
+  disabledPluginSettings?: string[];
   data: {
     nav: NavData;
   };
