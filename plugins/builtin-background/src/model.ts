@@ -3,8 +3,7 @@
  *
  * 本模块不接触 DOM，便于在 node 环境下测试。
  */
-import { isSafeHref, isSettingsImageAsset, trimTo, type SettingsImageAsset } from '@shared';
-import { LIMITS } from '@shared';
+import { isSettingsImageAsset, trimTo, type SettingsImageAsset } from '@shared';
 
 /* ------------------------------------------------------------------ */
 /* 通用归一化工具                                                      */
@@ -103,6 +102,16 @@ export function normalizeImageFile(raw: unknown): BackgroundImageFile | null {
   return { name, dataUrl };
 }
 
+function normalizeImageUrl(raw: unknown): string {
+  const value = asString(raw).trim();
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? value : '';
+  } catch {
+    return '';
+  }
+}
+
 /** 宽容归一化：任何字段缺失或非法都回退到默认值。 */
 export function normalizeBackgroundConfig(raw: unknown): BackgroundConfig {
   const defaults = createDefaultBackgroundConfig();
@@ -111,14 +120,13 @@ export function normalizeBackgroundConfig(raw: unknown): BackgroundConfig {
   const gradientFrom = asString(source.gradientFrom, defaults.gradientFrom);
   const gradientTo = asString(source.gradientTo, defaults.gradientTo);
   const color = asString(source.color, defaults.color);
-  const imageUrl = trimTo(asString(source.imageUrl, defaults.imageUrl), LIMITS.urlLength);
   return {
     type: (BACKGROUND_TYPES as readonly string[]).includes(type) ? type : defaults.type,
     gradientFrom: isCssColor(gradientFrom) ? gradientFrom.trim() : defaults.gradientFrom,
     gradientTo: isCssColor(gradientTo) ? gradientTo.trim() : defaults.gradientTo,
     gradientAngle: Math.round(clamp(asNumber(source.gradientAngle, defaults.gradientAngle), 0, 360)),
     color: isCssColor(color) ? color.trim() : defaults.color,
-    imageUrl: isSafeHref(imageUrl) ? imageUrl : '',
+    imageUrl: normalizeImageUrl(source.imageUrl),
     image: isSettingsImageAsset(source.image) ? source.image : normalizeImageFile(source.image),
     blur: Math.round(clamp(asNumber(source.blur, defaults.blur), 0, 40)),
     overlay: Math.round(clamp(asNumber(source.overlay, defaults.overlay), 0, 1) * 100) / 100,
