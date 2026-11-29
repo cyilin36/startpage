@@ -57,10 +57,8 @@ export type NavPackageValidation =
 function normalizeEntry(raw: unknown): PluginSettingsEntry | null {
   if (!isPlainObject(raw)) return null;
   if ('enabled' in raw || 'data' in raw) {
-    return {
-      enabled: raw.enabled !== false,
-      data: isPlainObject(raw.data) ? { ...raw.data } : {},
-    };
+    if (!isPlainObject(raw.data) || (raw.enabled !== undefined && typeof raw.enabled !== 'boolean')) return null;
+    return { enabled: raw.enabled !== false, data: { ...raw.data } };
   }
   return { enabled: true, data: { ...raw } };
 }
@@ -83,32 +81,29 @@ export function validateSettingsPackage(raw: unknown): SettingsPackageValidation
   const settings = (data as Record<string, unknown>).settings;
   if (!isPlainObject(settings)) return { ok: false, errors: ['data.settings 必须是对象'] };
 
+  // 导入会整体替换现有设置，缺失或损坏的集合不能用空集合代替。
   const pluginOrder: string[] = [];
-  if (settings.pluginOrder !== undefined) {
-    if (!Array.isArray(settings.pluginOrder)) {
-      warnings.push('pluginOrder 不是数组，已忽略');
-    } else {
-      const seen = new Set<string>();
-      for (const value of settings.pluginOrder) {
-        if (typeof value !== 'string') continue;
-        const id = value.trim();
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        pluginOrder.push(id);
-      }
+  if (!Array.isArray(settings.pluginOrder)) {
+    errors.push('pluginOrder 必须是数组');
+  } else {
+    const seen = new Set<string>();
+    for (const value of settings.pluginOrder) {
+      if (typeof value !== 'string') continue;
+      const id = value.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      pluginOrder.push(id);
     }
   }
 
   const pluginSettings: Record<string, PluginSettingsEntry> = {};
-  if (settings.pluginSettings !== undefined) {
-    if (!isPlainObject(settings.pluginSettings)) {
-      warnings.push('pluginSettings 不是对象，已忽略');
-    } else {
-      for (const [id, value] of Object.entries(settings.pluginSettings)) {
-        const entry = normalizeEntry(value);
-        if (entry) pluginSettings[id] = entry;
-        else warnings.push(`pluginSettings.${id} 结构非法，已忽略`);
-      }
+  if (!isPlainObject(settings.pluginSettings)) {
+    errors.push('pluginSettings 必须是对象');
+  } else {
+    for (const [id, value] of Object.entries(settings.pluginSettings)) {
+      const entry = normalizeEntry(value);
+      if (entry) pluginSettings[id] = entry;
+      else errors.push(`pluginSettings.${id} 结构非法`);
     }
   }
 
