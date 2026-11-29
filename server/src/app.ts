@@ -892,12 +892,12 @@ async function routeRequest(
     const before = store.getState();
     const state = await store.updateState(() => createDefaultState(options.version));
     const retained = new Set(state.plugins.map((plugin) => plugin.id));
-    await Promise.allSettled(
-      before.plugins
-        .map((plugin) => plugin.id)
-        .filter((id) => !retained.has(id))
-        .map((id) => store.deletePluginStorage(id)),
-    );
+    const removedIds = before.plugins.map(plugin => plugin.id).filter(id => !retained.has(id));
+    const results = await Promise.allSettled(removedIds.map(id => store.deletePluginStorage(id)));
+    const failed = removedIds.filter((_, index) => results[index].status === 'rejected');
+    if (failed.length) {
+      throw new HttpError(500, `设置已恢复默认，但以下插件的私有数据未能清除：${failed.join('、')}。请刷新页面并检查数据目录。`);
+    }
     sendJson(res, 200, { ok: true, state });
     return;
   }
