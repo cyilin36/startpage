@@ -392,10 +392,11 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
    * 统一包裹 API 调用：401 时切换登录流程并继续抛出，由调用方决定如何反馈。
    */
   private async request<T>(operation: () => Promise<T>): Promise<T> {
+    const generation = this.authGeneration;
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) this.handleUnauthorized();
+      if (generation === this.authGeneration && error instanceof ApiError && error.status === 401) this.handleUnauthorized();
       throw error;
     }
   }

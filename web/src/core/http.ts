@@ -124,6 +124,7 @@ function normalizeImportResult(payload: unknown, mode: ImportMode): ImportResult
 export class HttpStartpageApi implements StartpageApi {
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
+  private sessionGeneration = 0;
   private unauthorizedHandler: (() => void) | undefined;
 
   constructor(options: HttpStartpageApiOptions = {}) {
@@ -143,6 +144,7 @@ export class HttpStartpageApi implements StartpageApi {
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const url = `${this.baseUrl}${path}`;
+    const generation = this.sessionGeneration;
     let response: Response;
     try {
       response = await this.fetchImpl(url, {
@@ -156,7 +158,7 @@ export class HttpStartpageApi implements StartpageApi {
 
     // 登录接口的 401 表示本次密码验证失败，由表单显示响应中的原因。
     if (response.status === 401 && path.split('?', 1)[0] !== API_ROUTES.authLogin) {
-      this.unauthorizedHandler?.();
+      if (generation === this.sessionGeneration) this.unauthorizedHandler?.();
       throw new ApiError('未通过鉴权，请先登录', 401);
     }
 
@@ -210,15 +212,19 @@ export class HttpStartpageApi implements StartpageApi {
   }
 
   async login(password: string): Promise<AuthState> {
-    return unwrapAuth(await this.jsonRequest<unknown>(`${API_ROUTES.authLogin}?navPreview=1`, 'POST', { password }));
+    const auth = unwrapAuth(await this.jsonRequest<unknown>(`${API_ROUTES.authLogin}?navPreview=1`, 'POST', { password }));
+    if (auth.authenticated) ++this.sessionGeneration;
+    return auth;
   }
 
   async logout(): Promise<void> {
     await this.jsonRequest<unknown>(API_ROUTES.authLogout, 'POST', {});
+    ++this.sessionGeneration;
   }
 
   async setPassword(password: string): Promise<void> {
     await this.jsonRequest<unknown>(API_ROUTES.authPassword, 'POST', { password });
+    ++this.sessionGeneration;
   }
 
   async getState(): Promise<ServerState> {
