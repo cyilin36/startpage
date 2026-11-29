@@ -1,6 +1,6 @@
 {
   "name": "startpage",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
   "description": "自托管的插件化浏览器起始页系统",

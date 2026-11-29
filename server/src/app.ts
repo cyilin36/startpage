@@ -440,7 +440,10 @@ async function routeRequest(
 
   if (!pathname.startsWith('/api')) {
     if (method !== 'GET' && method !== 'HEAD') methodNotAllowed(['GET', 'HEAD']);
-    await deps.staticAssets.serve(req, res, pathname);
+    await deps.staticAssets.serve(req, res, pathname, async () => {
+      const session = await auth.authState(token);
+      return { protectedPage: session.required, ...(session.authenticated ? store.getTabAppearance() : {}) };
+    });
     return;
   }
 
@@ -535,6 +538,34 @@ async function routeRequest(
   if (!authState.authenticated && !(pluginAssetMatch && method === 'GET' && rawUrl === pathname &&
       store.getLoginPlugins().some(plugin => plugin.entry === pathname))) {
     throw new HttpError(401, '未通过鉴权');
+  }
+
+  const settingsAsset = /^\/api\/settings\/assets\/([a-f0-9]{64})$/.exec(pathname);
+  if (settingsAsset) {
+    if (method !== 'GET' && method !== 'HEAD') methodNotAllowed(['GET', 'HEAD']);
+    const hash = settingsAsset[1];
+    const etag = `"${hash}"`;
+    const unchanged = req.headers['if-none-match']?.split(',').some((entry) =>
+      ['*', etag, `W/${etag}`].includes(entry.trim()),
+    );
+    const asset = await store.readSettingsAsset(hash, method === 'GET' && !unchanged);
+    if (!asset) throw new HttpError(404, '设置图片不存在');
+    const headers = {
+      'Cache-Control': 'private, no-cache',
+      'Content-Security-Policy': "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'Content-Disposition': 'attachment',
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      ETag: etag,
+    };
+    if (unchanged) {
+      res.writeHead(304, headers);
+      res.end();
+    } else {
+      res.writeHead(200, { ...headers, 'Content-Type': asset.type, 'Content-Length': asset.size });
+      res.end(asset.bytes);
+    }
+    return;
   }
 
   if (pathname === '/api/auth/password') {
@@ -808,7 +839,7 @@ async function routeRequest(
 
   if (pathname === '/api/settings/export') {
     if (method !== 'GET') methodNotAllowed(['GET']);
-    sendJson(res, 200, buildSettingsPackage(store.getState(), new Date(nowOf(options))));
+    sendJson(res, 200, buildSettingsPackage(await store.getPortableState(), new Date(nowOf(options))));
     return;
   }
 
@@ -854,7 +885,7 @@ async function routeRequest(
 
   if (pathname === '/api/config/export') {
     if (method !== 'GET') methodNotAllowed(['GET']);
-    sendJson(res, 200, buildConfigPackage(store.getState(), new Date(nowOf(options))));
+    sendJson(res, 200, buildConfigPackage(await store.getPortableState(), new Date(nowOf(options))));
     return;
   }
 

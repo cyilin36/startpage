@@ -4,9 +4,9 @@
 
 ## 通用约定
 
-- 全部接口以 `/api` 为前缀，请求与响应均为 JSON（图标代理返回图片字节除外）。
+- 接口以 `/api` 为前缀。除图片、插件脚本等资源外，请求与响应均使用 JSON。
 - JSON 请求体默认不设体积上限：设置数据可包含上传文件（base64 `data:` URL），体积由部署方的反向代理与磁盘能力约束。
-- 除 `health`、`auth/*`、`icons/*` 外均要求鉴权，未通过返回 `401`。
+- 受保护的接口在未通过鉴权时返回 `401`；启动接口只向已获准访问的会话返回业务状态。
 - 失败响应统一为 `{ "ok": false, "error": string, "details"?: string[] }`。
 - 认证方式：HttpOnly Cookie `sp_session`，或请求头 `Authorization: Bearer <token>`。
 
@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | GET | `/api/health` | 存活探测，返回名称、版本与鉴权状态 |
 | GET | `/api/auth/status` | 当前鉴权状态 `AuthState` |
+| GET | `/api/bootstrap` | 返回 `{ auth, state? }`；锁定时不含 `state` |
 | POST | `/api/auth/login` | `{ password }` → 设置会话 Cookie |
 | POST | `/api/auth/logout` | 清除会话 |
 | POST | `/api/auth/password` | `{ password }` → 设置或更换访问密码（要求已通过鉴权，或尚未配置密码） |
@@ -38,6 +39,11 @@
 | POST | `/api/plugins/repository/preview` | `{ source }` 拉取 git 仓库、解析索引并缓存入口内容，返回 `{ ok, token, repository, plugins }` |
 | POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
 | GET | `/api/plugins/assets/:file` | 返回已镜像的插件 JS |
+| GET、HEAD | `/api/settings/assets/:hash` | 读取当前壁纸或标签页图标；按会话鉴权，支持 `ETag` 条件请求 |
+
+内置背景插件的 `imageFile`、`faviconFile` 可按原格式上传。保存后状态返回 `{ name, type, size, assetUrl }`，更新其他设置时可回传该引用。图片响应使用 `private, no-cache`；条件命中返回 `304`，不再被任何字段引用的旧图返回 `404`。设置包及全量配置包仍内嵌图片，可跨实例恢复。
+
+首页 HTML 在访问获准且背景插件设置生效时包含自定义标签标题、图标地址。未登录时使用默认标签。首页不允许共享缓存，启用鉴权时使用 `private, no-store`。
 
 `ServerState`：
 
@@ -216,5 +222,6 @@ data/
   auth.json           # 密码散列与会话密钥
   plugins/            # 插件资源：远程镜像与仓库入口 <hash>.js
   icons/              # 图标缓存 <hash>.<ext>
+  settings-assets/    # 壁纸与标签页图标；不是公开静态目录
   plugin-storage/     # 插件私有数据 <插件 ID>.json（独立于 state.json 与设置数据）
 ```

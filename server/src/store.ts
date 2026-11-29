@@ -5,6 +5,7 @@
  *   data/state.json       当前 ServerState
  *   data/auth.json        密码散列与会话签名密钥
  *   data/plugins/         镜像的远程插件 <hash>.js
+ *   data/settings-assets/ 内置背景与标签图标共用的图片文件 <hash>
  *   data/icons/           图标缓存 <hash>.<ext>
  *   data/plugin-storage/  插件私有持久数据 <插件 ID>.json（独立于 state.json 与设置数据）
  */
@@ -23,6 +24,7 @@ import type {
   PluginStorageDocument,
   ServerState,
 } from '@shared';
+import { faviconRef, retainedHashes, SettingsAssets } from './wallpaper-assets';
 import type { AuthFile } from './types';
 import {
   ICON_CACHE_EXTENSIONS,
@@ -46,6 +48,7 @@ export class DataStore {
   readonly dataDir: string;
   readonly version: string;
 
+  private readonly settingsAssets: SettingsAssets;
   private readonly now: () => number;
   private state: ServerState;
   private authFile: AuthFile | null = null;
@@ -54,6 +57,7 @@ export class DataStore {
 
   constructor(dataDir: string, version: string, now: () => number = Date.now) {
     this.dataDir = dataDir;
+    this.settingsAssets = new SettingsAssets(dataDir);
     this.version = version;
     this.now = now;
     this.state = createDefaultState(version);
@@ -86,18 +90,33 @@ export class DataStore {
       mkdir(this.pluginsDir, { recursive: true }),
       mkdir(this.iconsDir, { recursive: true }),
       mkdir(this.pluginStorageDir, { recursive: true }),
+      this.settingsAssets.init(),
     ]);
-    this.state = await this.loadState();
+    await this.enqueueState(async () => {
+      const { state: loaded, recovered } = await this.loadState();
+      const before = retainedHashes(loaded);
+      const staged = new Set<string>();
+      try {
+        if (await this.settingsAssets.prepare(loaded, loaded, staged, true)) {
+          await writeFileAtomic(this.statePath, JSON.stringify(loaded, null, 2));
+        }
+      } catch (error) {
+        await this.pruneAssets(before, staged);
+        throw error;
+      }
+      this.state = loaded;
+      if (!recovered) await this.pruneAssets(retainedHashes(loaded));
+    });
     this.authFile = await this.loadAuthFile();
   }
 
-  private async loadState(): Promise<ServerState> {
+  private async loadState(): Promise<{ state: ServerState; recovered: boolean }> {
     let raw: string;
     try {
       raw = await readFile(this.statePath, 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        return createDefaultState(this.version);
+        return { state: createDefaultState(this.version), recovered: true };
       }
       throw error;
     }
@@ -105,11 +124,11 @@ export class DataStore {
       const parsed = JSON.parse(raw) as unknown;
       const state = normalizeServerState(parsed, this.version);
       state.meta.version = this.version;
-      return state;
+      return { state, recovered: false };
     } catch {
       // 损坏的状态文件先备份，再以默认状态继续提供服务，避免服务端整体不可用。
       await rename(this.statePath, `${this.statePath}.corrupt-${this.now()}`).catch(() => undefined);
-      return createDefaultState(this.version);
+      return { state: createDefaultState(this.version), recovered: true };
     }
   }
 
@@ -136,6 +155,36 @@ export class DataStore {
   /** 当前状态的只读副本。 */
   getState(): ServerState {
     return cloneJson(this.state);
+  }
+
+  /** 首屏只投影有效的内置标签外观，不复制导航、设置文件或第三方配置。 */
+  getTabAppearance(): { title?: string; icon?: { assetUrl: string; type: string } } {
+    const entry = this.state.settings.pluginSettings['builtin-background'];
+    if (!entry?.enabled || !this.state.plugins.some(plugin =>
+      plugin.id === 'builtin-background' && plugin.enabled && plugin.source === 'builtin')) return {};
+    const title = typeof entry.data.tabTitle === 'string' ? entry.data.tabTitle.trim() : '';
+    const icon = faviconRef(this.state);
+    return { ...(title && { title }), ...(icon && { icon: { assetUrl: icon.assetUrl, type: icon.type } }) };
+  }
+
+  /** 导出快照与文件读取处于同一状态事务，不会读到已替换的图片。 */
+  getPortableState(): Promise<ServerState> {
+    return this.enqueueState(async () => {
+      const snapshot = this.getState();
+      await this.settingsAssets.inline(snapshot);
+      return snapshot;
+    });
+  }
+
+  readSettingsAsset(hash: string, withBody: boolean) {
+    return this.enqueueState(() => this.settingsAssets.read(this.state, hash, withBody));
+  }
+
+  private async pruneAssets(keep: Set<string>, candidates?: Set<string>): Promise<void> {
+    // 文件回收失败不会改变事务结果；下次替换或启动时再次清理。
+    await this.settingsAssets.prune(keep, candidates).catch((error: unknown) => {
+      console.warn('[server] 清理旧设置图片失败：', error);
+    });
   }
 
   /** 仅投影可公开的登录模块；匿名读取不复制可能很大的导航、设置或原始安装地址。 */
@@ -195,8 +244,18 @@ export class DataStore {
         updatedAt: new Date(this.now()).toISOString(),
         version: this.version,
       };
-      await writeFileAtomic(this.statePath, JSON.stringify(next, null, 2));
+      const before = retainedHashes(this.state);
+      const staged = new Set<string>();
+      let imagesChanged: boolean;
+      try {
+        imagesChanged = await this.settingsAssets.prepare(next, this.state, staged);
+        await writeFileAtomic(this.statePath, JSON.stringify(next, null, 2));
+      } catch (error) {
+        await this.pruneAssets(before, staged);
+        throw error;
+      }
       this.state = next;
+      if (imagesChanged) await this.pruneAssets(retainedHashes(next));
       return cloneJson(next);
     });
   }

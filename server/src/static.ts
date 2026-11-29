@@ -20,6 +20,28 @@ import { mimeForExtension, sha256Hex } from './util';
 const EMBEDDED_PREFIX = 'web/';
 const INDEX_FILE = 'index.html';
 
+interface IndexAppearance {
+  protectedPage: boolean;
+  title?: string;
+  icon?: { assetUrl: string; type: string };
+}
+
+const titleSlot = '<title id="sp-tab-title">起始页</title>';
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
+function renderIndex(html: string, { title, icon }: IndexAppearance): string {
+  // 只替换应用自带的静态占位，不解析或修改其他 HTML 文档。
+  return html.replace(titleSlot, () => {
+    const label = title ? `<title id="sp-tab-title" data-sp-default-title="起始页">${escapeHtml(title)}</title>` : titleSlot;
+    return icon
+      ? `${label}<link rel="icon" data-sp-initial-icon href="${escapeHtml(icon.assetUrl)}" type="${escapeHtml(icon.type)}">`
+      : label;
+  });
+}
+
 let embeddedModulePromise: Promise<EmbeddedAssets | null> | null = null;
 
 /** 惰性加载 `node:sea`；普通 Node 下 `isSea()` 返回 false。 */
@@ -135,7 +157,7 @@ export class StaticHandler {
     this.embeddedOverride = embedded;
   }
 
-  async serve(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+  async serve(req: IncomingMessage, res: ServerResponse, pathname: string, indexAppearance?: () => Promise<IndexAppearance>): Promise<void> {
     const head = req.method === 'HEAD';
     const { rel, isDir } = normalizeStaticPath(pathname);
 
@@ -155,7 +177,7 @@ export class StaticHandler {
         }
         return;
       }
-      await this.sendResolved(res, exact, head, isDir);
+      await this.sendResolved(res, exact, head, isDir, indexAppearance);
       return;
     }
 
@@ -163,7 +185,7 @@ export class StaticHandler {
     const index = await this.resolveExact('', true);
     if (index) {
       if (isDir || path.posix.extname(rel) === '') {
-        await this.sendResolved(res, index, head, true);
+        await this.sendResolved(res, index, head, true, indexAppearance);
         return;
       }
       this.sendNotFound(res, head);
@@ -223,7 +245,18 @@ export class StaticHandler {
     asset: ResolvedAsset,
     head: boolean,
     isDir: boolean,
+    indexAppearance?: () => Promise<IndexAppearance>,
   ): Promise<void> {
+    if (asset.rel === INDEX_FILE && indexAppearance) {
+      const appearance = await indexAppearance();
+      const data = asset.source === 'file' ? await readFile(asset.filePath) : asset.data;
+      const html = renderIndex(data.toString('utf8'), appearance);
+      sendBytes(res, 200, Buffer.from(html), 'text/html; charset=utf-8', { head, headers: {
+        'Cache-Control': appearance.protectedPage ? 'private, no-store' : 'private, no-cache',
+        Vary: 'Cookie, Authorization',
+      } });
+      return;
+    }
     const cacheControl = cacheControlFor(asset.rel, isDir);
     if (asset.source === 'embedded') {
       const contentType =

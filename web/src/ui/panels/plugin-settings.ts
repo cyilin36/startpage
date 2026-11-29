@@ -11,6 +11,8 @@ import {
   createDefaultListItem,
   defaultFieldValue,
   getSettingValue,
+  isSettingsImageAsset,
+  type SettingsImageAsset,
   readFieldValue,
   readFileFieldValue,
   resolveSelectOptions,
@@ -272,8 +274,11 @@ function renderField(
     }
     case 'file': {
       const multiple = Boolean(field.multiple);
-      const initial = readFileFieldValue(data, field);
-      let selected: SettingsFileValue[] = multiple
+      const stored = getSettingValue(data, field.key);
+      const initial = !multiple && field.accept === 'image/*' && isSettingsImageAsset(stored)
+        ? stored
+        : readFileFieldValue(data, field);
+      let selected: (SettingsFileValue | SettingsImageAsset)[] = multiple
         ? Array.isArray(initial)
           ? initial
           : []
@@ -309,10 +314,12 @@ function renderField(
       const updateView = (): void => {
         list.replaceChildren();
         for (const [index, file] of selected.entries()) {
-          if (field.accept === 'image/*' && /^data:image\/[\w.+-]+;base64,/i.test(file.dataUrl)) {
+          const src = 'assetUrl' in file ? file.assetUrl : file.dataUrl;
+          if (field.accept === 'image/*' &&
+              ('assetUrl' in file || /^data:image\/[\w.+-]+;base64,/i.test(src))) {
             const preview = el('img', 'sp-file-preview');
             preview.alt = file.name;
-            preview.src = file.dataUrl;
+            preview.src = src;
             list.appendChild(preview);
           }
           const item = el('div', 'sp-file-item');
@@ -605,7 +612,15 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       const data = cloneSettingsData(entry.data);
       const errors: string[] = [];
       for (const control of controls) {
-        const coerced = coerceFieldValue(control.field, getSettingValue(rawData, control.field.key), rawData);
+        const field = control.field;
+        const raw = getSettingValue(rawData, field.key);
+        // 只保留该字段已有的托管引用；新选文件仍走普通 data URL 校验与上传。
+        const stored = getSettingValue(entry.data, field.key);
+        if (field.type === 'file' && !field.multiple && field.accept === 'image/*' &&
+            isSettingsImageAsset(stored) && isSettingsImageAsset(raw) && raw.assetUrl === stored.assetUrl) {
+          continue;
+        }
+        const coerced = coerceFieldValue(field, raw, rawData);
         if (!coerced.ok) {
           errors.push(coerced.error);
           continue;

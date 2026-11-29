@@ -3,7 +3,7 @@
  *
  * 本模块不接触 DOM，便于在 node 环境下测试。
  */
-import { isSafeHref, trimTo } from '@shared';
+import { isSafeHref, isSettingsImageAsset, trimTo, type SettingsImageAsset } from '@shared';
 import { LIMITS } from '@shared';
 
 /* ------------------------------------------------------------------ */
@@ -50,7 +50,7 @@ export interface BackgroundConfig {
   /** 图片地址，仅接受 http(s)。 */
   imageUrl: string;
   /** 上传的图片文件，随设置数据保存；优先生效。 */
-  image: BackgroundImageFile | null;
+  image: BackgroundImageFile | SettingsImageAsset | null;
   /** 背景层模糊半径（px）。 */
   blur: number;
   /** 遮罩不透明度（0–1）。 */
@@ -94,7 +94,7 @@ export function createDefaultBackgroundConfig(): BackgroundConfig {
   };
 }
 
-/** 仅接受媒体类型为图片且载荷非空的 base64 data URL；不解码图像。 */
+/** 归一化内联上传图片（壁纸与标签页图标共用）。 */
 export function normalizeImageFile(raw: unknown): BackgroundImageFile | null {
   const source = asRecord(raw);
   const dataUrl = asString(source.dataUrl);
@@ -119,7 +119,7 @@ export function normalizeBackgroundConfig(raw: unknown): BackgroundConfig {
     gradientAngle: Math.round(clamp(asNumber(source.gradientAngle, defaults.gradientAngle), 0, 360)),
     color: isCssColor(color) ? color.trim() : defaults.color,
     imageUrl: isSafeHref(imageUrl) ? imageUrl : '',
-    image: normalizeImageFile(source.image),
+    image: isSettingsImageAsset(source.image) ? source.image : normalizeImageFile(source.image),
     blur: Math.round(clamp(asNumber(source.blur, defaults.blur), 0, 40)),
     overlay: Math.round(clamp(asNumber(source.overlay, defaults.overlay), 0, 1) * 100) / 100,
   };
@@ -140,7 +140,8 @@ export function gradientCss(background: BackgroundConfig): string {
 
 /** 先选择背景来源，再把模糊和遮罩应用到各自的层。 */
 export function backgroundCss(background: BackgroundConfig): BackgroundLayerStyles {
-  const imageUrl = background.image?.dataUrl ?? background.imageUrl;
+  const file = background.image;
+  const imageUrl = file ? ('assetUrl' in file ? file.assetUrl : file.dataUrl) : background.imageUrl;
   const mode = background.type === 'image' && !imageUrl ? 'gradient' : background.type;
   const layer: Record<string, string> = {};
   switch (mode) {

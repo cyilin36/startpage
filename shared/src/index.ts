@@ -16,3 +16,4 @@ export * from './api-client';
 export * from './config-package';
 export * from './defaults';
 export * from './util';
+export * from './initial-tab';

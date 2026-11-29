@@ -59,6 +59,7 @@ const manifest: PluginManifest = {
 const STYLES = `
 .bg-root, .bg-layer, .bg-overlay { position: absolute; inset: 0; pointer-events: none; }
 .bg-root { overflow: hidden; background: var(--sp-bg, #17181c); }
+.bg-root[data-mode="image"] { background-color: var(--sp-wallpaper-fallback, #363636); }
 `;
 
 let view: { root: HTMLElement; layer: HTMLElement; overlay: HTMLElement; tab: ReturnType<typeof createTabAppearance> } | null = null;
@@ -66,7 +67,8 @@ function render(ctx: PluginContext): void {
   if (!view) return;
   view.tab.update(ctx.config.tabTitle, ctx.config.faviconFile);
   const config = normalizeBackgroundConfig({ ...asRecord(ctx.config.background), image: ctx.config.imageFile });
-  const { layer, overlay } = backgroundCss(config);
+  const { layer, overlay, mode } = backgroundCss(config);
+  view.root.dataset.mode = mode;
   applyInlineStyle(view.layer, layer);
   applyInlineStyle(view.overlay, overlay);
 }

@@ -5,7 +5,7 @@
 import type { BaseIdentifier } from './types';
 
 export const APP_NAME = '起始页';
-export const APP_VERSION = '1.0.5';
+export const APP_VERSION = '1.0.6';
 
 /** 服务端 API 前缀。 */
 export const API_PREFIX = '/api';

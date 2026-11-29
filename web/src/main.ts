@@ -1,4 +1,5 @@
 import { HttpStartpageApi } from './core/http';
+import { discardInitialTab } from '@shared';
 import { StartpageHostRuntime } from './core/host';
 import { applyInitialTheme } from './core/theme';
 import { mountLazySystemLayer } from './ui/lazy-system-layer';
@@ -12,7 +13,12 @@ async function main(): Promise<void> {
   const host = new StartpageHostRuntime({ api, root, storage });
   api.setUnauthorizedHandler(() => host.handleUnauthorized());
   let ui: ReturnType<typeof mountLazySystemLayer> | undefined;
+  let initialTabPending = true;
   host.subscribe(({ phase }) => {
+    if (initialTabPending && phase !== 'booting') {
+      initialTabPending = false;
+      discardInitialTab(document);
+    }
     if (phase === 'auth-required') { ui = undefined; return; }
     if (phase !== 'ready' && phase !== 'fatal') return;
     if (!host.hasSystemLayer()) {

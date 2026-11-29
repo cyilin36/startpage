@@ -130,6 +130,20 @@ export function defaultFieldValue(
 /* 文件字段值                                                          */
 /* ------------------------------------------------------------------ */
 
+/** 托管图片的运行时引用；普通文件字段与导出包仍使用 SettingsFileValue。 */
+export interface SettingsImageAsset extends Omit<SettingsFileValue, 'dataUrl'> {
+  assetUrl: string;
+}
+
+export function isSettingsImageAsset(value: unknown): value is SettingsImageAsset {
+  if (!isRecord(value)) return false;
+  return typeof value.assetUrl === 'string' && /^\/api\/settings\/assets\/[a-f0-9]{64}$/.test(value.assetUrl)
+    && typeof value.name === 'string' && value.name.length > 0
+    && typeof value.type === 'string' && /^image\/[a-z0-9.+-]+$/i.test(value.type)
+    && typeof value.size === 'number' && Number.isSafeInteger(value.size) && value.size >= 0
+    && !('dataUrl' in value);
+}
+
 /** 文件字段值的结构校验：只接受 `data:` 开头的 base64 内容。 */
 export function isSettingsFileValue(value: unknown): value is SettingsFileValue {
   if (!isRecord(value)) return false;
