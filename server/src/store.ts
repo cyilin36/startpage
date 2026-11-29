@@ -25,6 +25,7 @@ import type {
   ServerState,
 } from '@shared';
 import { faviconRef, retainedHashes, SettingsAssets } from './wallpaper-assets';
+import { HttpError } from './http';
 import type { AuthFile } from './types';
 import { normalizeBackgroundConfig } from '../../plugins/builtin-background/src/model';
 import {
@@ -312,30 +313,31 @@ export class DataStore {
     return path.join(this.pluginStorageDir, `${id}.json`);
   }
 
-  /** 读取插件私有数据；文件不存在或损坏时返回 null。 */
+  /** 仅不存在的私有文档视为尚无数据；读取失败不能当作空配置。 */
   async readPluginStorage(id: string): Promise<PluginStorageDocument | null> {
     const file = this.pluginStoragePath(id);
     if (!file) return null;
     let raw: string;
     try {
       raw = await readFile(file, 'utf8');
-    } catch {
-      return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw new HttpError(500, `无法读取插件 ${id} 的私有数据`);
     }
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!isPlainObject(parsed) || !isPlainObject(parsed.data)) return null;
-      return {
-        version: typeof parsed.version === 'number' ? parsed.version : 1,
-        updatedAt:
-          typeof parsed.updatedAt === 'string'
-            ? parsed.updatedAt
-            : new Date(this.now()).toISOString(),
-        data: parsed.data as PluginConfig,
-      };
+      parsed = JSON.parse(raw);
     } catch {
-      return null;
+      throw new HttpError(500, `插件 ${id} 的私有数据文件损坏：无效 JSON`);
     }
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.data)) {
+      throw new HttpError(500, `插件 ${id} 的私有数据文件损坏：data 必须是对象`);
+    }
+    return {
+      version: typeof parsed.version === 'number' ? parsed.version : 1,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(this.now()).toISOString(),
+      data: parsed.data as PluginConfig,
+    };
   }
 
   /** 写入插件私有数据（原子）；插件 ID 非法时抛出。 */
