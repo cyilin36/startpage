@@ -4,7 +4,7 @@
  * 统一约定：
  * - 所有请求 `credentials: 'same-origin'`，会话依赖同源 HttpOnly Cookie；
  * - 请求与响应均为 JSON（除图标代理，核心不直接调用）；
- * - 401 统一转换为 `ApiError(status=401)` 并通知宿主切换到登录流程；
+ * - 非登录请求返回 401 时通知宿主切换到登录流程；
  * - 失败响应 `{ ok: false, error, details? }` 转换为携带详情的 `ApiError`。
  */
 import { API_ROUTES, ApiError } from '@shared';
@@ -154,7 +154,8 @@ export class HttpStartpageApi implements StartpageApi {
       throw new ApiError(`网络请求失败：${errorMessage(error)}`, 0);
     }
 
-    if (response.status === 401) {
+    // 登录接口的 401 表示本次密码验证失败，由表单显示响应中的原因。
+    if (response.status === 401 && path.split('?', 1)[0] !== API_ROUTES.authLogin) {
       this.unauthorizedHandler?.();
       throw new ApiError('未通过鉴权，请先登录', 401);
     }
