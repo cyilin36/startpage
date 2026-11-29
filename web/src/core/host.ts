@@ -510,12 +510,23 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       const generation = this.authGeneration;
       const auth = await this.api.login(password);
       if (generation !== this.authGeneration || !auth.authenticated) return { ok: false, error: '登录会话已失效，请重试' };
-      this.auth = auth;
       if (this.phase === 'auth-required') {
-        ++this.authGeneration;
+        // 用启动所需的同源请求确认 Cookie 已生效，失败时保留登录表单。
+        let state: ServerState;
+        try {
+          state = await this.api.getState();
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 401) {
+            return { ok: false, error: '密码已验证，但会话未生效。请确认浏览器允许此站点使用 Cookie。' };
+          }
+          throw error;
+        }
+        if (generation !== this.authGeneration) return { ok: false, error: '登录会话已失效，请重试' };
+        this.bootstrapState = { generation: ++this.authGeneration, state };
         this.phase = 'booting';
         await this.teardownRuntimes();
       }
+      this.auth = auth;
       this.error = undefined;
       this.notify();
       return { ok: true };
