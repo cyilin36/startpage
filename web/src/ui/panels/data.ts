@@ -105,6 +105,10 @@ export function createDataPanel(ctx: UiContext): Panel {
   const backupSection = el('section', 'sp-section sp-section-flat');
 
   const importResultBox = el('div', 'sp-result');
+  const manualExport = el('textarea', 'sp-input');
+  manualExport.readOnly = true;
+  manualExport.hidden = true;
+  manualExport.setAttribute('aria-label', '手动复制备份 JSON');
   importResultBox.dataset.role = 'import-result';
   importResultBox.hidden = true;
 
@@ -160,6 +164,7 @@ export function createDataPanel(ctx: UiContext): Panel {
     createBackupRow('设置数据', 'settings'),
     createBackupRow('导航数据', 'nav'),
     importResultBox,
+    manualExport,
   );
 
   // ── 危险操作 ─────────────────────────────────────────────────────────
@@ -195,10 +200,18 @@ export function createDataPanel(ctx: UiContext): Panel {
       const downloaded = downloadJson(json, `startpage-${kind}-${date}.json`);
       const copied = await copyText(json);
       const label = kind === 'settings' ? '设置' : '导航';
+      manualExport.hidden = downloaded || copied;
+      manualExport.value = manualExport.hidden ? '' : json;
+      if (!manualExport.hidden) {
+        setStatus(`未能下载或复制${label}备份，请手动复制下方 JSON。`, 'warn');
+        manualExport.focus();
+        manualExport.select();
+        return;
+      }
       const parts = [`${label}已导出（${formatBytes(byteSize(pkg))}）。`];
       parts.push(downloaded ? '已触发 JSON 文件下载。' : '当前环境不支持自动下载。');
       parts.push(copied ? '已复制到剪贴板。' : '剪贴板不可用，可通过下载的文件保存导出内容。');
-      setStatus(parts.join(''), downloaded || copied ? 'success' : 'warn');
+      setStatus(parts.join(''), 'success');
       ctx.toast(`${label}已导出`, 'success');
     } catch (error) {
       setStatus(`导出失败：${messageOf(error)}`, 'error');
