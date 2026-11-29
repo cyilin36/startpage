@@ -1,6 +1,6 @@
 /** 搜索配置归一化、旧配置迁移与搜索 URL 构造。 */
 import {
-  DEFAULT_SEARCH_TEMPLATE, LIMITS, isSafeHref, isSettingsFileValue,
+  DEFAULT_SEARCH_TEMPLATE, LIMITS, isSettingsFileValue,
   isUsableSearchTemplate, migrateLegacySearchConfig, trimTo,
 } from '@shared';
 import type { SettingsFileValue } from '@shared';
@@ -128,11 +128,15 @@ export function resolveSearchTemplate(config: SearchConfig): string {
 export function buildSearchUrl(query: string, config: SearchConfig): string | null {
   const trimmed = (query ?? '').trim();
   const template = resolveSearchTemplate(config);
-  const url = template.split('{q}').join(encodeURIComponent(trimmed));
-  if (!isSafeHref(url)) return null;
-  if (trimmed) return url;
+  try {
+    const url = template.split('{q}').join(encodeURIComponent(trimmed));
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (trimmed) return url;
 
-  // 查询词参与域名时，引擎没有可确定的固定首页。
-  const origin = new URL(url).origin;
-  return origin === new URL(template.split('{q}').join('test')).origin ? `${origin}/` : null;
+    // 查询词参与域名时，引擎没有可确定的固定首页。
+    return parsed.origin === new URL(template.split('{q}').join('test')).origin ? `${parsed.origin}/` : null;
+  } catch {
+    return null;
+  }
 }
