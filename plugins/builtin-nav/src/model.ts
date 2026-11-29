@@ -193,7 +193,13 @@ export function updateNavItem(nav: NavData, itemId: string, draft: NavItemDraft)
   }
   if (draft.openMode === 'inherit') delete item.openMode;
   else if (isNavOpenMode(draft.openMode)) item.openMode = draft.openMode;
-  item.urls = sanitizeUrls({ ...item.urls, ...draft.urls });
+  // 表单仅编辑默认和内网地址；旧数据或其他插件的环境地址保持不变。
+  for (const mode of ['default', 'lan'] as const) {
+    if (!Object.hasOwn(draft.urls, mode)) continue;
+    const url = draft.urls[mode];
+    if (isSafeHref(url)) item.urls[mode] = url.trim();
+    else delete item.urls[mode];
+  }
   return next;
 }
 
