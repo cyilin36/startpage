@@ -495,19 +495,19 @@ class SearchPlugin {
   }
 
   private selectEngine(engine: SearchEngineId): void {
-    this.config = normalizeSearchConfig({ ...this.config, engine });
-    this.applyConfig();
     this.overlay.hide();
-    void this.saveConfig();
     this.refs.input.focus();
+    // 保存成功后宿主会调用 update，拒写时仍使用原引擎。
+    if (engine !== this.config.engine) void this.saveConfig({ ...this.config, engine });
   }
 
-  private async saveConfig(): Promise<void> {
+  private async saveConfig(config = this.config): Promise<void> {
     try {
-      await this.ctx.setConfig({ search: { ...this.config } });
+      await this.ctx.setConfig({ search: { ...config } });
     } catch (error) {
       this.ctx.log('builtin-search: 搜索设置保存失败', error);
-      this.ctx.toast('搜索设置保存失败', 'error');
+      const reason = error instanceof Error && error.message ? `：${error.message}` : '';
+      this.ctx.toast(`搜索设置保存失败${reason}`, 'error');
     }
   }
 

@@ -1379,6 +1379,9 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   async saveConfig(pluginId: string, patch: PluginConfig): Promise<void> {
+    if (this.serverState?.settings.pluginSettings[pluginId]?.enabled === false) {
+      throw new Error('插件设置已禁用，请先启用设置');
+    }
     await this.setPluginConfig(pluginId, patch);
   }
 
