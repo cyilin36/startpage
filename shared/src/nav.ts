@@ -47,13 +47,17 @@ export function createDefaultNav(): NavData {
   };
 }
 
+function normalizeEnvId(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
 function normalizeEnvs(raw: unknown): NavEnv[] {
   const source = Array.isArray(raw) ? raw : [];
   const seen = new Set<string>();
   const envs: NavEnv[] = [];
   for (const entry of source) {
     if (!isPlainObject(entry)) continue;
-    const id = trimTo(entry.id, 64).toLowerCase();
+    const id = normalizeEnvId(entry.id);
     if (!id || seen.has(id)) continue;
     const label = trimTo(entry.label, 64) || id;
     seen.add(id);
@@ -156,7 +160,7 @@ function normalizeItems(raw: unknown, groupIds: ReadonlySet<string>): NavItem[] 
     const urls: Record<string, string> = {};
     if (isPlainObject(entry.urls)) {
       for (const [key, value] of Object.entries(entry.urls)) {
-        const envId = key.trim().toLowerCase();
+        const envId = normalizeEnvId(key);
         if (!envId || typeof value !== 'string') continue;
         const url = value.trim();
         if (!isSafeHref(url)) continue;
@@ -187,7 +191,7 @@ export function normalizeNavData(raw: unknown): NavData {
   const effectiveEnvs = envs.length > 0 ? envs : createDefaultNav().envs;
   const groups = parseGroups(raw.groups);
   const items = normalizeItems(raw.items, new Set(groups.map(group => group.id)));
-  const activeEnv = trimTo(raw.activeEnv, 64).toLowerCase();
+  const activeEnv = normalizeEnvId(raw.activeEnv);
   const envIds = new Set(effectiveEnvs.map((env) => env.id));
   return {
     version: coerceVersion(raw.version),
@@ -224,14 +228,15 @@ export function validateNavData(raw: unknown): NavValidationResult {
         errors.push(`envs[${index}] 必须是对象`);
         return;
       }
-      if (typeof env.id !== 'string' || !env.id.trim()) errors.push(`envs[${index}].id 不能为空`);
-      else if (envIds.has(env.id.trim().toLowerCase())) errors.push(`envs[${index}].id 重复`);
-      else envIds.add(env.id.trim().toLowerCase());
+      const id = normalizeEnvId(env.id);
+      if (!id) errors.push(`envs[${index}].id 不能为空`);
+      else if (envIds.has(id)) errors.push(`envs[${index}].id 重复`);
+      else envIds.add(id);
       if (typeof env.label !== 'string' || !env.label.trim()) {
         errors.push(`envs[${index}].label 不能为空`);
       }
     });
-    const activeEnv = typeof raw.activeEnv === 'string' ? raw.activeEnv.trim().toLowerCase() : '';
+    const activeEnv = normalizeEnvId(raw.activeEnv);
     if (activeEnv && !envIds.has(activeEnv)) errors.push('activeEnv 必须指向已有环境');
   }
 
