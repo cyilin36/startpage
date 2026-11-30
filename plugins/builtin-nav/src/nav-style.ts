@@ -24,6 +24,7 @@ ${SEARCH_LAYOUT}
   border:1px solid #ffffff55; border-radius:8px; background:var(--sp-settings-fab-bg,#19171d75); color:var(--sp-settings-fab-fg,#fff); font-size:13px;
 }
 .nav .group-drag,.nav .site-drag { touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab; }
+.nav.is-filtering .group-drag,.nav.is-filtering .site-drag { display:none; }
 .nav .group-drag:active,.nav .site-drag:active { cursor:grabbing; }
 .nav .add-group { grid-column:1 / -1; justify-self:stretch; width:100%; min-height:44px; border-style:dashed; }
 .nav-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr)); }

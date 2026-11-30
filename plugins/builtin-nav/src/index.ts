@@ -85,7 +85,7 @@ class NavPlugin {
     this.editToggle.onclick = () => this.toggleEdit();
     this.root.append(this.editToggle, scroll, this.toggle);
     this.container.append(this.root);
-    this.unbindDrag = bindNavDrag(this.root, () => this.canEdit && !this.saving && !this.dialog, move => { void this.drop(move); });
+    this.unbindDrag = bindNavDrag(this.root, () => this.canReorder, move => { void this.drop(move); });
     this.root.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !event.defaultPrevented && !this.dialog && this.editing && !this.saving) this.toggleEdit();
     });
@@ -116,6 +116,7 @@ class NavPlugin {
   }
   private get writable(): boolean { return !this.writeDenied && this.ctx.data.nav.canWrite(); }
   private get canEdit(): boolean { return !this.destroyed && this.editing && this.writable; }
+  private get canReorder(): boolean { return this.canEdit && !this.query && !this.saving && !this.dialog; }
   private displayMode(nav: NavData): NavMode {
     return this.override ?? (nav.activeEnv === 'lan' ? 'lan' : 'default');
   }
@@ -127,7 +128,7 @@ class NavPlugin {
   }
   private focus(key?: string): void {
     const target = key && Array.from(this.groups.querySelectorAll<HTMLElement>('[data-focus]')).find(node => node.dataset.focus === key);
-    (target || this.editToggle).focus({ preventScroll: true });
+    (target && !target.closest('[hidden]') ? target : this.editToggle).focus({ preventScroll: true });
   }
 
   private render(): void {
@@ -177,8 +178,8 @@ class NavPlugin {
   }
 
   private filterSites(): void {
-    // 编辑时保留完整顺序，避免拖放或方向键排序跳过被隐藏的站点。
-    const query = this.editing ? '' : this.query;
+    const query = this.query;
+    this.root.classList.toggle('is-filtering', !!query);
     let any = false;
     for (const group of this.groups.querySelectorAll<HTMLElement>('.nav-group')) {
       const groupMatches = !query || group.getAttribute('aria-label')!.toLowerCase().includes(query);
@@ -277,7 +278,7 @@ class NavPlugin {
     return button;
   }
   private async drop(move: NavDrop): Promise<void> {
-    if (!this.canEdit || this.saving || this.dialog) return;
+    if (!this.canReorder) return;
     const nav = this.ctx.data.nav.read();
     const next = move.kind === 'group' ? moveGroup(nav, move.id, move.beforeId) : moveSite(nav, move.id, move.groupId, move.beforeId);
     if (next === nav) return;
@@ -292,6 +293,10 @@ class NavPlugin {
       return;
     }
     if (group.id === UNGROUPED_ID) {
+      if (this.query && this.groups.querySelector(`[data-group-id="${UNGROUPED_ID}"] .site-slot[hidden]`)) {
+        this.ctx.toast('「未分组」中还有未显示的站点，请清空搜索后再删除分组。', 'warn');
+        return;
+      }
       void this.commit(deleteGroup(initial, group.id, 'delete')).then(error => { if (error) this.ctx.toast(error, 'warn'); });
       return;
     }
