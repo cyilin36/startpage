@@ -293,25 +293,19 @@ async function applyImport(
       try {
         const ref = entry.origin.ref;
         const repoSource = ref ? `${entry.origin.repo}#${ref}` : entry.origin.repo;
-        const catalog = await deps.repository.preview(repoSource);
-        const target = catalog.plugins.find(
-          (item) =>
-            item.id === entry.id &&
-            (!entry.origin?.path || item.entryPath === entry.origin.path),
-        );
-        if (!target) throw new Error('仓库中未找到该插件');
-        const resolution = await deps.repository.resolve(catalog.token, [target.entryPath]);
-        const resolved = resolution.plugins[0];
-        if (!resolved) throw new Error('仓库未返回插件入口');
-        const asset = await deps.store.savePluginAssetStream(createReadStream(resolved.file));
-        nextPlugins.push({
-          ...importedEntry(entry, asset.entry),
-          entry: asset.entry,
-          ...(resolved.info && Object.keys(resolved.info).length > 0
-            ? { info: resolved.info }
-            : {}),
-          origin: { ...entry.origin, commit: resolution.repository.commit },
+        const origin = entry.origin;
+        const restored = await deps.repository.withRepository(repoSource, async (repository, plugins) => {
+          const target = plugins.find(item => item.id === entry.id && (!origin.path || item.entryPath === origin.path));
+          if (!target) throw new Error('仓库中未找到该插件');
+          const asset = await deps.store.savePluginAssetStream(createReadStream(target.file));
+          return {
+            ...importedEntry(entry, asset.entry),
+            entry: asset.entry,
+            ...(Object.keys(target.info).length ? { info: target.info } : {}),
+            origin: { ...origin, commit: repository.commit },
+          };
         });
+        nextPlugins.push(restored);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         missingPlugins.push(entry.id);
@@ -626,17 +620,19 @@ async function routeRequest(
     if (!body.plugins.every((item): item is string => typeof item === 'string')) {
       throw new HttpError(400, 'plugins 必须是入口路径字符串数组');
     }
-    const resolution = await deps.repository.resolve(body.token, body.plugins);
-    const plugins: RepositoryInstallPluginItem[] = [];
-    for (const plugin of resolution.plugins) {
-      const asset = await store.savePluginAssetStream(createReadStream(plugin.file));
-      plugins.push({
-        id: plugin.id,
-        entryPath: plugin.entryPath,
-        entry: asset.entry,
-        ...(Object.keys(plugin.info).length > 0 ? { info: plugin.info } : {}),
-      });
-    }
+    const plugins = await deps.repository.resolve(body.token, body.plugins, async resolution => {
+      const installed: RepositoryInstallPluginItem[] = [];
+      for (const plugin of resolution.plugins) {
+        const asset = await store.savePluginAssetStream(createReadStream(plugin.file));
+        installed.push({
+          id: plugin.id,
+          entryPath: plugin.entryPath,
+          entry: asset.entry,
+          ...(Object.keys(plugin.info).length > 0 ? { info: plugin.info } : {}),
+        });
+      }
+      return installed;
+    });
     sendJson(res, 200, { ok: true, plugins });
     return;
   }

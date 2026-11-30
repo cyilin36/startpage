@@ -29,6 +29,8 @@ export interface Panel {
   readonly element: HTMLElement;
   /** 面板首次创建或再次显示时调用；可在此触发异步数据加载。 */
   activate?(state: HostState): void;
+  /** 离开当前面板或关闭设置时释放仅在界面打开期间有效的状态。 */
+  deactivate?(): void;
   /** 宿主状态变更或需要刷新时调用。 */
   refresh(state: HostState): void;
   destroy?(): void;

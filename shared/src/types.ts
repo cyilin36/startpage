@@ -616,7 +616,7 @@ export interface RepositoryCandidate {
   updateAvailable: boolean;
 }
 
-/** 仓库预览结果：服务端缓存仓库内容，安装时凭 `token` 取用。 */
+/** 临时选择列表；安装请求用 token 指定预览时的仓库提交。 */
 export interface RepositoryPreview {
   token: string;
   repository: RepositoryMeta;

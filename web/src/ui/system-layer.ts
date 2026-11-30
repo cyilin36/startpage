@@ -108,7 +108,10 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
   }
 
   function selectPanel(id: SettingsPanelId): void {
-    if (id !== activePanelId) confirm?.cancel();
+    if (id !== activePanelId) {
+      confirm?.cancel();
+      panels.get(activePanelId)?.deactivate?.();
+    }
     activePanelId = id;
     for (const [panelId, button] of tabButtons) {
       const selected = panelId === id;
@@ -257,6 +260,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     root.appendChild(overlay);
 
     document.addEventListener('keydown', onDocumentKeydown);
+    window.addEventListener('pagehide', closeModal);
   }
 
   function openModal(panel?: SettingsPanelId): void {
@@ -282,6 +286,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     if (!isOpen) return;
     isOpen = false;
     confirm?.cancel();
+    panels.get(activePanelId)?.deactivate?.();
     if (overlay) overlay.hidden = true;
     root.classList.remove('sp-open');
     fab.setAttribute('aria-expanded', 'false');
@@ -300,6 +305,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     destroyed = true;
     unsubscribe();
     document.removeEventListener('keydown', onDocumentKeydown);
+    window.removeEventListener('pagehide', closeModal);
     for (const panel of panels.values()) panel.destroy?.();
     panels.clear();
     confirm?.destroy();

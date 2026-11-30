@@ -151,6 +151,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   let builtinSignature = '';
   let activePreview: RepositoryPreview | null = null;
   const repoSelection = new Set<string>();
+  let installGeneration = 0;
 
   /** 列表显示方向：默认倒序，顶部为最高层；仅影响显示，不改变层级。 */
   let sortDesc = true;
@@ -302,24 +303,28 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     button: HTMLButtonElement,
     label = source,
   ): Promise<void> {
+    const generation = beginInstallAction();
     setBusy(button, true, '安装中…');
     setStatus(`正在安装 ${label}…`, 'info');
     try {
       const result = await host.install(source);
+      if (generation !== installGeneration) return;
       if (result.ok) {
         const installed = result.id ?? label;
         setStatus(`插件 ${installed} 已安装。`, 'success');
         if (result.id) installNotice.show([result.id], host.getState().plugins);
         ctx.toast(`已安装 ${label}`, 'success');
-        if (origin === 'url') installInput.value = '';
       } else {
         setStatus(`安装失败：${result.error ?? '未知错误'}`, 'error');
       }
     } catch (error) {
-      setStatus(`安装失败：${messageOf(error)}`, 'error');
+      if (generation === installGeneration) setStatus(`安装失败：${messageOf(error)}`, 'error');
     } finally {
-      setBusy(button, false);
-      ctx.refresh();
+      if (origin === 'builtin' || generation === installGeneration) setBusy(button, false);
+      if (generation === installGeneration) {
+        installInput.value = '';
+        ctx.refresh();
+      }
     }
   }
 
@@ -328,6 +333,19 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     repoSelection.clear();
     repoPreview.replaceChildren();
     repoPreview.hidden = true;
+  }
+
+  function beginInstallAction(): number {
+    clearRepositoryPreview();
+    setBusy(installSubmit, false);
+    return ++installGeneration;
+  }
+
+  function resetInstallForm(): void {
+    beginInstallAction();
+    installInput.value = '';
+    status.textContent = '';
+    status.hidden = true;
   }
 
   function previewBody(candidate: RepositoryPreview['plugins'][number]): HTMLElement {
@@ -435,10 +453,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const cancel = el('button', 'sp-btn sp-btn-ghost sp-btn-sm', '取消');
     cancel.type = 'button';
     cancel.dataset.action = 'cancel-repo';
-    cancel.addEventListener('click', () => {
-      clearRepositoryPreview();
-      installInput.value = '';
-    });
+    cancel.addEventListener('click', resetInstallForm);
 
     const actions = el('div', 'sp-repo-actions');
     actions.append(installSelected, cancel);
@@ -454,22 +469,23 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   }
 
   async function loadRepositoryPreview(source: string): Promise<void> {
+    const generation = beginInstallAction();
     setBusy(installSubmit, true, '拉取中…');
     setStatus('正在拉取仓库并解析索引…', 'info');
     try {
-      clearRepositoryPreview();
       const preview = await host.previewRepository(source);
+      if (generation !== installGeneration) return;
       renderRepositoryPreview(preview);
       setStatus(`仓库拉取成功，共 ${preview.plugins.length} 个插件，请勾选后安装。`, 'success');
     } catch (error) {
-      clearRepositoryPreview();
+      if (generation !== installGeneration) return;
       const detail = messageOf(error);
       const hint = detail.includes('startpage-plugins.json')
         ? '。仓库根目录需提供 startpage-plugins.json；单文件插件请使用以 .js 或 .mjs 结尾的地址。'
         : '';
       setStatus(`拉取仓库失败：${detail}${hint}`, 'error');
     } finally {
-      setBusy(installSubmit, false);
+      if (generation === installGeneration) setBusy(installSubmit, false);
     }
   }
 
@@ -482,8 +498,10 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     }
     setBusy(button, true, '安装中…');
     setStatus('正在安装所选插件…', 'info');
+    const generation = ++installGeneration;
     try {
       const result = await host.installRepository(activePreview, entryPaths);
+      if (generation !== installGeneration) return;
       if (result.errors.length > 0) {
         setStatus(`部分插件安装失败：${result.errors.join('；')}`, 'error');
       } else {
@@ -492,16 +510,22 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       }
       if (result.installed.length > 0) {
         installNotice.show(result.installed, host.getState().plugins);
-        clearRepositoryPreview();
-        installInput.value = '';
       }
       ctx.refresh();
     } catch (error) {
-      setStatus(`安装失败：${messageOf(error)}`, 'error');
+      if (generation === installGeneration) setStatus(`安装失败：${messageOf(error)}`, 'error');
     } finally {
-      setBusy(button, false);
+      if (generation === installGeneration) {
+        clearRepositoryPreview();
+        installInput.value = '';
+      }
     }
   }
+
+  installInput.addEventListener('input', () => {
+    beginInstallAction();
+    status.hidden = true;
+  });
 
   installForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -895,7 +919,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       refresh(state);
     },
     refresh,
+    deactivate: resetInstallForm,
     destroy(): void {
+      resetInstallForm();
       cleanupDrag();
       rows.clear();
     },

@@ -1,6 +1,6 @@
 /**
  * 服务端插件仓库：从 git 仓库拉取插件、解析仓库索引与展示信息，
- * 并缓存预览结果供安装接口按 token 取用。
+ * 预览签发锁定提交的令牌，安装时按该提交重新拉取。
  *
  * 仓库约定见 shared/src/repository.ts：根目录 `startpage-plugins.json` 声明插件，
  * 插件展示信息可写在索引项或入口同目录的 `plugin.json` 中，索引项优先。
@@ -8,7 +8,8 @@
  */
 import { execFile } from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
-import { copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -21,7 +22,6 @@ import {
 } from '@shared';
 import type { PluginInfo, RepositoryIndex, RepositoryIndexItem, RepositoryMeta } from '@shared';
 import { HttpError } from './http';
-import { randomHex } from './util';
 
 /** 单条 git 命令超时（毫秒）。 */
 const REPOSITORY_TIMEOUT_MS = 60_000;
@@ -33,6 +33,7 @@ const REPOSITORY_TMP_DIR = '.repo-tmp';
 /** git 引用格式：分支、标签或提交。 */
 const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 
+const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** 预览中的单个插件元信息（不含文件内容）。 */
 export interface RepositoryPluginSummary {
   id: string;
@@ -40,12 +41,12 @@ export interface RepositoryPluginSummary {
   info: PluginInfo;
 }
 
-/** 仅供服务端安装使用的磁盘快照，文件名由服务端生成。 */
+/** 仅在 consume 回调内有效的仓库入口文件。 */
 export interface RepositoryPluginFile extends RepositoryPluginSummary {
   file: string;
 }
 
-/** 预览结果：缓存已就绪，安装时凭 `token` 取用。 */
+/** 预览结果：安装时以签名令牌指定同一提交。 */
 export interface RepositoryCatalog {
   token: string;
   repository: RepositoryMeta;
@@ -146,6 +147,13 @@ export class GitCliRunner implements GitRunner {
     destDir: string,
   ): Promise<void> {
     const cloneArgs = ['clone', '--depth', '1', '--single-branch', '--no-tags', '--quiet'];
+    if (ref && COMMIT_PATTERN.test(ref)) {
+      await this.exec(['init', '--quiet', ...(ref.length === 64 ? ['--object-format=sha256'] : []), '--', destDir]);
+      await this.exec(['-C', destDir, 'remote', 'add', 'origin', repoUrl]);
+      await this.exec(['-C', destDir, 'fetch', '--quiet', '--depth', '1', '--no-tags', 'origin', ref]);
+      await this.exec(['-C', destDir, 'checkout', '--quiet', '--detach', 'FETCH_HEAD']);
+      return;
+    }
     if (!ref) {
       await this.exec([...cloneArgs, '--', repoUrl, destDir]);
       return;
@@ -262,93 +270,102 @@ function indexItemInfo(item: RepositoryIndexItem): PluginInfo {
 }
 
 export interface RepositoryManagerOptions {
-  /** 数据目录下独立存放克隆临时文件和已发布的预览快照。 */
+  /** 数据目录下仅临时存放进行中的仓库克隆。 */
   dataDir: string;
   /** git 执行器，测试可注入。 */
   runner?: GitRunner;
 }
 
-/**
- * 仓库预览与解析：克隆后缓存入口文件内容，安装时凭 token 分批取用。
- * token 不因安装而消耗，可重复取不同子集；移除磁盘快照后失效。
- */
+/** 预览签名密钥不落盘；服务重启需重新预览，无按时间或数量淘汰。 */
 export class RepositoryManager {
   private readonly tmpRoot: string;
   private readonly runner: GitRunner;
-  private readonly previewRoot: string;
+  private readonly tokenKey = randomBytes(32);
 
   constructor(options: RepositoryManagerOptions) {
     this.tmpRoot = path.join(options.dataDir, REPOSITORY_TMP_DIR);
     this.runner = options.runner ?? new GitCliRunner();
-    this.previewRoot = path.join(options.dataDir, 'repository-previews');
   }
 
-  /** 克隆仓库、解析索引、缓存文件，返回预览目录。失败抛 HttpError。 */
   async preview(source: string): Promise<RepositoryCatalog> {
-    const { repoUrl, ref } = parseGitSource(source);
-
-    const token = randomHex(16);
-    const workDir = path.join(this.tmpRoot, token);
-    const repoDir = path.join(workDir, 'repo');
-    const snapshot = path.join(workDir, 'snapshot');
-    await mkdir(this.tmpRoot, { recursive: true });
-    await mkdir(workDir, { mode: 0o700 });
-
-    try {
-      await mkdir(snapshot);
-      const commit = await this.cloneRepository(repoUrl, ref, repoDir);
-      const { index, plugins } = await this.readRepositoryFiles(repoDir, snapshot);
-
-      const repository: RepositoryMeta = { url: repoUrl, ...(ref ? { ref } : {}), commit };
-      if (index.name) repository.name = index.name;
-      if (index.description) repository.description = index.description;
-      if (index.homepage) repository.homepage = index.homepage;
-
-      await writeFile(path.join(snapshot, 'catalog.json'), JSON.stringify({ repository, plugins }));
-      await mkdir(this.previewRoot, { recursive: true, mode: 0o700 });
-      // 完整快照一次性发布；失败的预览不会留下可用的 token。
-      await rename(snapshot, path.join(this.previewRoot, token));
-      return { token, repository, plugins };
-    } finally {
-      await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
-    }
+    return this.withRepository(source, async (repository, files) => {
+      const payload = Buffer.from(JSON.stringify({ source: source.trim(), commit: repository.commit })).toString('base64url');
+      const token = `${payload}.${this.signature(payload)}`;
+      return { token, repository, plugins: files.map(({ id, entryPath, info }) => ({ id, entryPath, info })) };
+    });
   }
 
-  /**
-   * 凭预览 token 取选中插件文件（不删除缓存，允许分批安装）。
-   * token 不存在抛 404，入口路径不合法抛 400。
-   */
-  async resolve(token: string, entryPaths: readonly string[]): Promise<RepositoryResolution> {
-    const missing = () => new HttpError(404, '仓库预览不存在，请重新拉取');
-    if (!/^[0-9a-f]{32}$/.test(token)) throw missing();
-    const snapshot = path.join(this.previewRoot, token);
-    let catalog: Omit<RepositoryCatalog, 'token'>;
-    try {
-      catalog = JSON.parse(await readFile(path.join(snapshot, 'catalog.json'), 'utf8'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw missing();
-      throw error;
-    }
-    const plugins = new Map(catalog.plugins.map((plugin, i) => [plugin.entryPath, { ...plugin, file: path.join(snapshot, String(i)) }]));
+  private signature(payload: string): string {
+    return createHmac('sha256', this.tokenKey).update(payload).digest('base64url');
+  }
+
+  private verifyToken(token: string): { source: string; commit: string } {
+    const invalid = () => new HttpError(404, '仓库预览无效，请重新预览');
+    const match = typeof token === 'string' && /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token);
+    if (!match || !timingSafeEqual(Buffer.from(match[2]), Buffer.from(this.signature(match[1])))) throw invalid();
+    const payload = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'));
+    if (typeof payload?.source !== 'string' || typeof payload.commit !== 'string' || !COMMIT_PATTERN.test(payload.commit)) throw invalid();
+    return { source: payload.source, commit: payload.commit };
+  }
+
+  async resolve<T>(
+    token: string,
+    entryPaths: readonly string[],
+    consume: (resolution: RepositoryResolution) => Promise<T>,
+  ): Promise<T> {
+    const { source, commit } = this.verifyToken(token);
     if (!Array.isArray(entryPaths) || entryPaths.length === 0) {
       throw new HttpError(400, '请选择要安装的插件');
     }
-
     const seen = new Set<string>();
-    const selected: RepositoryPluginFile[] = [];
     for (const entryPath of entryPaths) {
-      if (typeof entryPath !== 'string' || !entryPath) {
+      if (!isSafeRepositoryPath(entryPath, ['.js', '.mjs'])) {
         throw new HttpError(400, '插件入口路径不合法');
       }
       if (seen.has(entryPath)) {
         throw new HttpError(400, `插件列表存在重复项：${entryPath}`);
       }
       seen.add(entryPath);
-      const plugin = plugins.get(entryPath);
-      if (!plugin) throw new HttpError(400, `插件不在仓库预览中：${entryPath}`);
-      selected.push(plugin);
     }
-    return { repository: catalog.repository, plugins: selected };
+    return this.withCheckout(source, commit, (repository, files) => {
+      const byPath = new Map(files.map(file => [file.entryPath, file]));
+      const plugins = [...seen].map(entryPath => {
+        const plugin = byPath.get(entryPath);
+        if (!plugin) throw new HttpError(400, `插件不在仓库预览中：${entryPath}`);
+        return plugin;
+      });
+      return consume({ repository, plugins });
+    });
+  }
+
+  withRepository<T>(
+    source: string,
+    consume: (repository: RepositoryMeta, plugins: RepositoryPluginFile[]) => Promise<T>,
+  ): Promise<T> {
+    return this.withCheckout(source, undefined, consume);
+  }
+
+  private async withCheckout<T>(
+    source: string,
+    pinnedCommit: string | undefined,
+    consume: (repository: RepositoryMeta, plugins: RepositoryPluginFile[]) => Promise<T>,
+  ): Promise<T> {
+    const { repoUrl, ref } = parseGitSource(source);
+    await mkdir(this.tmpRoot, { recursive: true });
+    const workDir = await mkdtemp(path.join(this.tmpRoot, 'checkout-'));
+    try {
+      const repoDir = path.join(workDir, 'repo');
+      const commit = await this.cloneRepository(repoUrl, pinnedCommit ?? ref, repoDir);
+      if (pinnedCommit && pinnedCommit !== commit) throw new HttpError(409, '拉取的提交与预览不一致，请重新预览');
+      const { index, plugins } = await this.readRepositoryFiles(repoDir);
+      const repository: RepositoryMeta = { url: repoUrl, ...(ref ? { ref } : {}), commit };
+      if (index.name) repository.name = index.name;
+      if (index.description) repository.description = index.description;
+      if (index.homepage) repository.homepage = index.homepage;
+      return await consume(repository, plugins);
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
   }
 
   private async cloneRepository(
@@ -364,14 +381,13 @@ export class RepositoryManager {
       throw new HttpError(502, `拉取仓库失败：${describeGitFailure(error, destDir)}`);
     }
     const commit = typeof result?.commit === 'string' ? result.commit.trim() : '';
-    if (!commit) throw new HttpError(502, '拉取仓库失败：无法解析提交');
+    if (!COMMIT_PATTERN.test(commit)) throw new HttpError(502, '拉取仓库失败：无法解析提交');
     return commit;
   }
 
   private async readRepositoryFiles(
     repoDir: string,
-    snapshot: string,
-  ): Promise<{ index: RepositoryIndex; plugins: RepositoryPluginSummary[] }> {
+  ): Promise<{ index: RepositoryIndex; plugins: RepositoryPluginFile[] }> {
     let rootReal: string;
     try {
       rootReal = await realpath(repoDir);
@@ -404,7 +420,7 @@ export class RepositoryManager {
     }
     const index = validation.value;
 
-    const plugins: RepositoryPluginSummary[] = [];
+    const plugins: RepositoryPluginFile[] = [];
     for (const item of index.plugins) {
       if (!isSafeRepositoryPath(item.entry, ['.js', '.mjs'])) {
         throw new HttpError(400, `仓库索引中的入口路径不合法：${item.entry}`);
@@ -417,11 +433,10 @@ export class RepositoryManager {
       if (!entryStat?.isFile()) {
         throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
       }
-      // 快照路径不含仓库提供的路径片段，也不保留克隆中的符号链接。
-      await copyFile(entryFile, path.join(snapshot, String(plugins.length)));
       plugins.push({
         id: item.id,
         entryPath: item.entry,
+        file: entryFile,
         info: await this.readPluginInfo(rootReal, item),
       });
     }
