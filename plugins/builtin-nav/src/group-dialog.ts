@@ -1,4 +1,4 @@
-import { LIMITS, UNGROUPED_NAME } from '@shared';
+import { UNGROUPED_NAME } from '@shared';
 import { el, makeButton } from '../../_shared/dom';
 import { NAV_DIALOG_STYLES } from './nav-dialog-style';
 
@@ -77,7 +77,6 @@ export function openGroupDialog(host: HTMLElement, options: Options): { close():
   const name = el('input', 'site-dialog-input');
   name.name = 'groupName';
   name.value = options.name ?? '';
-  name.maxLength = LIMITS.nameLength;
   name.required = true;
   label.append(name);
   error.before(label);

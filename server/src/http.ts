@@ -25,17 +25,6 @@ export class HttpError extends Error {
   }
 }
 
-/** 上游响应体超过上限。 */
-export class PayloadTooLargeError extends Error {
-  readonly maxBytes: number;
-
-  constructor(maxBytes: number) {
-    super(`响应体超过 ${maxBytes} 字节上限`);
-    this.name = 'PayloadTooLargeError';
-    this.maxBytes = maxBytes;
-  }
-}
-
 /**
  * 安全响应头。CSP 兼顾动态 import 的 Blob URL 与插件 Shadow DOM 内联样式。
  * 通过 HTTPS 直连时追加 HSTS。
@@ -168,7 +157,7 @@ export function extractSessionToken(req: IncomingMessage): string | null {
 }
 
 /**
- * 读取 JSON 请求体：上限 8MB、解析失败 400、超限 413。
+ * 读取 JSON 请求体：默认不设体积上限，解析失败返回 400。
  * 超限时不再消费数据（由调用方的响应关闭连接），保证错误响应能发出。
  */
 export async function readJsonBody(
@@ -204,34 +193,6 @@ export async function readJsonBody(
   }
 }
 
-/** 读取上游响应体并限制体积，超限抛 PayloadTooLargeError。 */
-export async function readResponseBytes(
-  response: Response,
-  maxBytes: number,
-): Promise<Buffer> {
-  const declared = Number(response.headers.get('content-length') ?? '0');
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new PayloadTooLargeError(maxBytes);
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return Buffer.alloc(0);
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const buffer = Buffer.from(value);
-    total += buffer.length;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new PayloadTooLargeError(maxBytes);
-    }
-    chunks.push(buffer);
-  }
-  return Buffer.concat(chunks, total);
-}
-
 /** 带超时的 fetch；超时统一转为可读错误。 */
 export async function fetchWithTimeout(
   fetchImpl: typeof fetch,
@@ -242,7 +203,8 @@ export async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const signal = init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
+    return await fetchImpl(url, { ...init, signal });
   } catch (error) {
     if (controller.signal.aborted) {
       throw new HttpError(504, `请求上游超时（${Math.floor(timeoutMs / 1000)}s）`);

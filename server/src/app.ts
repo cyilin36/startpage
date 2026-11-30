@@ -5,11 +5,12 @@
  * `startServer(options)` 读取环境变量并直接监听。
  */
 import http from 'node:http';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   APP_NAME,
-  LIMITS,
   applyPluginOrder,
   buildConfigPackage,
   buildNavPackage,
@@ -39,7 +40,7 @@ import type {
   PluginInfo,
   ServerState,
 } from '@shared';
-import { AuthManager, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, buildClearSessionCookie, buildSessionCookie } from './auth';
+import { AuthManager, buildClearSessionCookie, buildSessionCookie } from './auth';
 import {
   DEFAULT_HOST,
   DEFAULT_PORT,
@@ -62,11 +63,9 @@ import { RepositoryManager } from './repository';
 import { DataStore } from './store';
 import { StaticHandler } from './static';
 import type { EmbeddedAssets } from './types';
-import { byteLength, randomHex, sha256Hex } from './util';
+import { randomHex, sha256Hex } from './util';
 
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-/** 鉴权接口请求体上限：只承载密码，保持固定小体积，避免未鉴权请求占用内存。 */
-const LOGIN_BODY_BYTES = 64 * 1024;
 const PLUGIN_ASSET_ROUTE = /^\/api\/plugins\/assets\/([^/]+)$/;
 const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
 const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
@@ -113,6 +112,14 @@ function isSecureRequest(req: IncomingMessage, trustProxy: boolean): boolean {
   const raw = req.headers['x-forwarded-proto'];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return value?.split(',')[0]?.trim().toLowerCase() === 'https';
+}
+
+async function readPassword(req: IncomingMessage): Promise<string> {
+  const body = await readJsonBody(req);
+  if (!isPlainObject(body) || typeof body.password !== 'string' || !body.password.length) {
+    throw new HttpError(400, 'password 必须是非空字符串');
+  }
+  return body.password;
 }
 
 function methodNotAllowed(allow: string[]): never {
@@ -223,15 +230,6 @@ function parsePluginConfig(raw: unknown): PluginConfig {
   return raw as PluginConfig;
 }
 
-function assertNavSize(nav: NavData): void {
-  if (byteLength(nav) > LIMITS.navDataBytes) {
-    throw new HttpError(
-      413,
-      `导航数据超过 ${Math.floor(LIMITS.navDataBytes / 1024)}KB 上限`,
-    );
-  }
-}
-
 interface ImportOutcome {
   state: ServerState;
   missingPlugins: string[];
@@ -268,7 +266,6 @@ async function applyImport(
       }
       nav = normalizeNavData(navRaw);
     }
-    assertNavSize(nav);
     const state = await deps.store.updateState((draft) => {
       draft.nav = nav;
     });
@@ -303,10 +300,10 @@ async function applyImport(
             (!entry.origin?.path || item.entryPath === entry.origin.path),
         );
         if (!target) throw new Error('仓库中未找到该插件');
-        const resolution = deps.repository.resolve(catalog.token, [target.entryPath]);
+        const resolution = await deps.repository.resolve(catalog.token, [target.entryPath]);
         const resolved = resolution.plugins[0];
         if (!resolved) throw new Error('仓库未返回插件入口');
-        const asset = await deps.store.savePluginAsset(resolved.bytes);
+        const asset = await deps.store.savePluginAssetStream(createReadStream(resolved.file));
         nextPlugins.push({
           ...importedEntry(entry, asset.entry),
           entry: asset.entry,
@@ -352,7 +349,6 @@ async function applyImport(
     nextPlugins.push(entry);
   }
 
-  assertNavSize(pkg.data.nav);
   const normalizedPlugins = ensureBaseLayerPlugins(normalizePlugins(nextPlugins));
   const disabledSettings = new Set(pkg.disabledPluginSettings);
   const settings = normalizeSettingsData(
@@ -399,7 +395,6 @@ async function applyNavImport(deps: AppDependencies, rawPackage: unknown): Promi
   }
   const warnings = [...validation.warnings];
   const nav = validation.value.data.nav;
-  assertNavSize(nav);
   const state = await deps.store.updateState((draft) => {
     draft.nav = nav;
   });
@@ -471,16 +466,13 @@ async function routeRequest(
 
   if (pathname === '/api/auth/login') {
     if (method !== 'POST') methodNotAllowed(['POST']);
-    const body = await readJsonBody(req, LOGIN_BODY_BYTES);
-    if (!isPlainObject(body) || typeof body.password !== 'string') {
-      throw new HttpError(400, 'password 必须是字符串');
-    }
+    const password = await readPassword(req);
     const current = await auth.authState(token);
     if (!current.required) {
       sendJson(res, 200, { ok: true, auth: withPreviewScope(current, null) });
       return;
     }
-    const result = await auth.login(body.password);
+    const result = await auth.login(password);
     if (!result.ok) throw new HttpError(401, result.error);
     sendJson(
       res,
@@ -503,17 +495,20 @@ async function routeRequest(
 
   if (pathname === '/api/icons/proxy') {
     if (method !== 'GET') methodNotAllowed(['GET']);
-    const result = await proxyIcon(
-      store,
-      url.searchParams.get('url'),
-      deps.fetchImpl,
-    );
-    sendBytes(res, 200, result.data, result.contentType, {
-      headers: {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    res.once('close', abort);
+    try {
+      const result = await proxyIcon(store, url.searchParams.get('url'), deps.fetchImpl, undefined, controller.signal);
+      res.writeHead(200, {
+        'Content-Type': result.contentType,
         'Cache-Control': 'public, max-age=86400',
         'X-Icon-Cache': result.cached ? 'HIT' : 'MISS',
-      },
-    });
+      });
+      await pipeline(result.data, res, { signal: controller.signal });
+    } finally {
+      res.off('close', abort);
+    }
     return;
   }
 
@@ -555,17 +550,7 @@ async function routeRequest(
 
   if (pathname === '/api/auth/password') {
     if (method !== 'POST') methodNotAllowed(['POST']);
-    const body = await readJsonBody(req, LOGIN_BODY_BYTES);
-    if (!isPlainObject(body) || typeof body.password !== 'string') {
-      throw new HttpError(400, 'password 必须是字符串');
-    }
-    const password = body.password;
-    if (password.length < PASSWORD_MIN_LENGTH || password.length > PASSWORD_MAX_LENGTH) {
-      throw new HttpError(
-        400,
-        `访问密码长度必须为 ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} 个字符`,
-      );
-    }
+    const password = await readPassword(req);
     const result = await auth.setPassword(password);
     sendJson(
       res,
@@ -641,10 +626,10 @@ async function routeRequest(
     if (!body.plugins.every((item): item is string => typeof item === 'string')) {
       throw new HttpError(400, 'plugins 必须是入口路径字符串数组');
     }
-    const resolution = deps.repository.resolve(body.token, body.plugins);
+    const resolution = await deps.repository.resolve(body.token, body.plugins);
     const plugins: RepositoryInstallPluginItem[] = [];
     for (const plugin of resolution.plugins) {
-      const asset = await store.savePluginAsset(plugin.bytes);
+      const asset = await store.savePluginAssetStream(createReadStream(plugin.file));
       plugins.push({
         id: plugin.id,
         entryPath: plugin.entryPath,
@@ -678,11 +663,14 @@ async function routeRequest(
   if (pluginAssetMatch) {
     if (method !== 'GET') methodNotAllowed(['GET']);
     const fileName = decodeRouteParam(pluginAssetMatch[1] ?? '');
-    const data = await store.readPluginAsset(fileName);
-    if (!data) throw new HttpError(404, '插件资源不存在');
-    sendBytes(res, 200, data, 'text/javascript; charset=utf-8', {
-      headers: { 'Cache-Control': 'private, no-store' },
+    const asset = await store.locatePluginAsset(fileName);
+    if (!asset) throw new HttpError(404, '插件资源不存在');
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'Content-Length': String(asset.size),
+      'Cache-Control': 'private, no-store',
     });
+    await pipeline(createReadStream(asset.file), res);
     return;
   }
 
@@ -806,12 +794,6 @@ async function routeRequest(
       throw new HttpError(400, '导航数据校验失败', { details: check.errors });
     }
     const nav = check.value;
-    if (byteLength(nav) > LIMITS.navDataBytes) {
-      throw new HttpError(
-        413,
-        `导航数据超过 ${Math.floor(LIMITS.navDataBytes / 1024)}KB 上限`,
-      );
-    }
     await store.updateState((draft) => {
       if ('baseNav' in body && !isDeepStrictEqual(body.baseNav, draft.nav)) {
         throw new HttpError(409, '导航数据已被其他操作修改，请重新保存');
@@ -939,7 +921,6 @@ export function createApp(overrides: Partial<AppOptions> = {}): App {
   const repository = new RepositoryManager({
     dataDir: options.dataDir,
     ...(options.gitRunner ? { runner: options.gitRunner } : {}),
-    ...(options.now ? { now: options.now } : {}),
   });
   const ready = store.init();
   // 避免未等待 ready 时出现 unhandled rejection；请求与 startServer 会各自报告。

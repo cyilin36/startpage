@@ -9,10 +9,10 @@
  *   data/icons/           图标缓存 <hash>.<ext>
  *   data/plugin-storage/  插件私有持久数据 <插件 ID>.json（独立于 state.json 与设置数据）
  */
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
-  LIMITS,
   createDefaultState,
   findBuiltin,
   isPlainObject,
@@ -269,31 +269,60 @@ export class DataStore {
     });
   }
 
-    /** 保存镜像插件，返回哈希与同源入口。 */
+  /** 保存镜像插件，返回哈希与同源入口。 */
   async savePluginAsset(bytes: Uint8Array): Promise<PluginAssetRecord> {
     const hash = sha256Hex(bytes).slice(0, 32);
     await writeFileAtomic(path.join(this.pluginsDir, `${hash}.js`), bytes);
     return { hash, entry: `/api/plugins/assets/${hash}.js`, bytes: bytes.length };
   }
 
+  /** 完整写盘并计算摘要后再发布内容寻址的镜像入口。 */
+  async savePluginAssetStream(
+    source: AsyncIterable<Uint8Array>,
+    options: { rejectEmpty?: boolean } = {},
+  ): Promise<PluginAssetRecord> {
+    const digest = createHash('sha256');
+    let bytes = 0;
+    async function* chunks() {
+      for await (const chunk of source) {
+        bytes += chunk.byteLength;
+        digest.update(chunk);
+        yield chunk;
+      }
+      if (!bytes && options.rejectEmpty) throw new HttpError(502, '插件内容为空');
+    }
+    const tmp = path.join(this.pluginsDir, `.${randomHex(16)}.tmp`);
+    await writeFileAtomic(tmp, chunks());
+    const hash = digest.digest('hex').slice(0, 32);
+    try {
+      await rename(tmp, path.join(this.pluginsDir, `${hash}.js`));
+    } catch (error) {
+      await rm(tmp, { force: true });
+      throw error;
+    }
+    return { hash, entry: `/api/plugins/assets/${hash}.js`, bytes };
+  }
+
   /** 读取镜像插件；文件名非法或不存在时返回 null。 */
-  async readPluginAsset(fileName: string): Promise<Buffer | null> {
+  async locatePluginAsset(fileName: string): Promise<{ file: string; size: number } | null> {
     const match = PLUGIN_ASSET_FILE_PATTERN.exec(fileName);
     if (!match) return null;
     try {
-      return await readFile(path.join(this.pluginsDir, `${match[1]}.js`));
+      const file = path.join(this.pluginsDir, `${match[1]}.js`);
+      const entry = await stat(file);
+      return entry.isFile() ? { file, size: entry.size } : null;
     } catch {
       return null;
     }
   }
 
   /** 读取图标缓存（按已知扩展名依次探测）。 */
-  async readIconCache(hash: string): Promise<{ data: Buffer; ext: string } | null> {
+  async readIconCache(hash: string): Promise<{ file: string; ext: string } | null> {
     if (!ICON_HASH_PATTERN.test(hash)) return null;
     for (const ext of ICON_CACHE_EXTENSIONS) {
       try {
-        const data = await readFile(path.join(this.iconsDir, `${hash}.${ext}`));
-        return { data, ext };
+        const file = path.join(this.iconsDir, `${hash}.${ext}`);
+        if ((await stat(file)).isFile()) return { file, ext };
       } catch {
         // 继续尝试下一个扩展名。
       }
@@ -302,9 +331,11 @@ export class DataStore {
   }
 
   /** 写入图标缓存。 */
-  async writeIconCache(hash: string, ext: string, bytes: Uint8Array): Promise<void> {
-    if (!ICON_HASH_PATTERN.test(hash) || !/^[a-z0-9]{1,8}$/.test(ext)) return;
-    await writeFileAtomic(path.join(this.iconsDir, `${hash}.${ext}`), bytes);
+  async writeIconCache(hash: string, ext: string, bytes: AsyncIterable<Uint8Array>): Promise<string> {
+    if (!ICON_HASH_PATTERN.test(hash) || !ICON_CACHE_EXTENSIONS.includes(ext)) throw new Error('无效图标缓存路径');
+    const file = path.join(this.iconsDir, `${hash}.${ext}`);
+    await writeFileAtomic(file, bytes);
+    return file;
   }
 
   /** 插件私有数据文件路径；插件 ID 非法时返回 null。 */

@@ -1,4 +1,4 @@
-import { LIMITS, mdiNameId, navIconError, resolveIcon } from '@shared';
+import { mdiNameId, navIconError, resolveIcon } from '@shared';
 import { createIconNode, el, makeButton } from '../../_shared/dom';
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -6,7 +6,7 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 async function imageData(file: File): Promise<string> {
-  if (!file.size || file.size > LIMITS.navIconFileBytes) throw new Error(`请选择非空图片，最大 ${LIMITS.navIconFileBytes / 1024} KiB。`);
+  if (!file.size) throw new Error('请选择非空图片。');
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const mime = file.type.toLowerCase() || MIME_BY_EXT[ext];
   if (!Object.values(MIME_BY_EXT).includes(mime)) throw new Error('请选择 PNG、JPEG、WebP、GIF 或 SVG 图片。');
@@ -66,7 +66,7 @@ export function siteIconField(id: string, initial: string, name: HTMLInputElemen
     const embedded = /^data:image\//i.test(value);
     if (!keepInput) text.value = embedded ? '' : value;
     text.placeholder = embedded ? '输入名称或网址可替换当前图片' : 'mdi:home、图片网址或文字';
-    status.textContent = message || (embedded ? '已使用内嵌图片' : `PNG、JPEG、WebP、GIF、SVG，最大 ${LIMITS.navIconFileBytes / 1024} KiB`);
+    status.textContent = message || (embedded ? '已使用内嵌图片' : 'PNG、JPEG、WebP、GIF、SVG');
     status.classList.toggle('site-dialog-error', invalid);
     undo.hidden = !invalid;
     useMdi.hidden = pending || invalid || !mdiNameId(value) || value.startsWith('mdi-');

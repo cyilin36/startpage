@@ -1,4 +1,3 @@
-import { LIMITS } from './constants';
 import type { NavData, NavEnv, NavGroup, NavItem, NavOpenMode } from './types';
 import { NAV_SCHEMA_VERSION, UNGROUPED_ID, UNGROUPED_NAME } from './types';
 
@@ -10,19 +9,25 @@ export function isNavOpenMode(value: unknown): value is NavOpenMode {
   return value === 'current' || value === 'new-tab';
 }
 
-/** 允许作为导航地址的协议：仅 http 与 https，杜绝 javascript: 等注入。 */
-export function isSafeHref(url: string): boolean {
-  if (typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  if (trimmed.length > LIMITS.urlLength) return false;
-  let parsed: URL;
+function hrefProtocol(url: string): string {
+  if (typeof url !== 'string') return '';
   try {
-    parsed = new URL(trimmed);
+    return new URL(url.trim()).protocol;
   } catch {
-    return false;
+    return '';
   }
-  return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+}
+
+/** 搜索、仓库等网络链接仅接受 HTTP(S)。 */
+export function isSafeHref(url: string): boolean {
+  const protocol = hrefProtocol(url);
+  return protocol === 'http:' || protocol === 'https:';
+}
+
+/** 仅导航的用户点击可交给系统邮件、电话、短信或地图应用。 */
+const navProtocols = new Set(['http:', 'https:', 'mailto:', 'tel:', 'sms:', 'geo:']);
+export function isSafeNavHref(url: string): boolean {
+  return navProtocols.has(hrefProtocol(url));
 }
 
 export function trimTo(value: unknown, max: number): string {
@@ -59,7 +64,7 @@ function normalizeEnvs(raw: unknown): NavEnv[] {
     if (!isPlainObject(entry)) continue;
     const id = normalizeEnvId(entry.id);
     if (!id || seen.has(id)) continue;
-    const label = trimTo(entry.label, 64) || id;
+    const label = (typeof entry.label === 'string' && entry.label.trim()) || id;
     seen.add(id);
     envs.push({ id, label });
   }
@@ -88,7 +93,9 @@ function hasImageHeader(header: string, payload: string): boolean {
       const binary = atob(payload);
       const encoding = binary.startsWith('\xff\xfe') || binary.startsWith('<\0') ? 'utf-16le'
         : binary.startsWith('\xfe\xff') || binary.startsWith('\0<') ? 'utf-16be' : 'utf-8';
-      const xml = new TextDecoder(encoding).decode(Uint8Array.from(binary, c => c.charCodeAt(0)));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      const xml = new TextDecoder(encoding).decode(bytes);
       // 跳过 XML 声明、注释及 DOCTYPE 后，文档元素必须是 SVG。
       return /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b[^>\[]*(?:\[[\s\S]*?\]\s*)?>)\s*)*<svg(?=[\s/>])/.test(xml);
     }
@@ -96,20 +103,11 @@ function hasImageHeader(header: string, payload: string): boolean {
   }
 }
 
-export function navIconLengthLimit(value: string): number {
-  const header = inlineIconHeader.exec(value);
-  return header ? header[0].length + 4 * Math.ceil(LIMITS.navIconFileBytes / 3) : LIMITS.iconLength;
-}
-
 export function navIconError(value: string): string | undefined {
   const header = inlineIconHeader.exec(value);
-  if (!header) return value.length > LIMITS.iconLength ? `图标名称或地址最多 ${LIMITS.iconLength} 个字符` : undefined;
-  const sizeError = `图标文件不能超过 ${LIMITS.navIconFileBytes / 1024} KiB`;
-  if (value.length > navIconLengthLimit(value)) return sizeError;
+  if (!header) return undefined;
   const payload = value.slice(header[0].length);
   if (!payload || payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return '图标图片编码无效';
-  const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
-  if (payload.length / 4 * 3 - padding > LIMITS.navIconFileBytes) return sizeError;
   return hasImageHeader(header[0], payload) ? undefined : '图标内容与图片格式不符';
 }
 
@@ -132,14 +130,14 @@ function parseGroups(raw: unknown, errors?: string[]): NavGroup[] {
   for (const [index, entry] of raw.entries()) {
     const id = isPlainObject(entry) && typeof entry.id === 'string' ? entry.id.trim() : '';
     const name = isPlainObject(entry) && typeof entry.name === 'string' ? entry.name.trim() : '';
-    if (!id || id.length > 128 || seen.has(id)) {
-      errors?.push(`groups[${index}].id 必须是唯一的非空字符串，最多 128 个字符`);
+    if (!id || seen.has(id)) {
+      errors?.push(`groups[${index}].id 必须是唯一的非空字符串`);
       continue;
     }
     if (id === UNGROUPED_ID) {
       if (name !== UNGROUPED_NAME) errors?.push(`groups[${index}].name 必须是「${UNGROUPED_NAME}」`);
-    } else if (!name || name.length > LIMITS.nameLength) {
-      errors?.push(`groups[${index}].name 必须是非空字符串，最多 ${LIMITS.nameLength} 个字符`);
+    } else if (!name) {
+      errors?.push(`groups[${index}].name 必须是非空字符串`);
       continue;
     }
     seen.add(id);
@@ -154,7 +152,7 @@ function normalizeItems(raw: unknown, groupIds: ReadonlySet<string>): NavItem[] 
   const items: NavItem[] = [];
   for (const entry of source) {
     if (!isPlainObject(entry)) continue;
-    let id = trimTo(entry.id, 128);
+    let id = typeof entry.id === 'string' ? entry.id.trim() : '';
     if (!id || seen.has(id)) id = nextNavItemId(items, seen);
     seen.add(id);
     const urls: Record<string, string> = {};
@@ -163,7 +161,7 @@ function normalizeItems(raw: unknown, groupIds: ReadonlySet<string>): NavItem[] 
         const envId = normalizeEnvId(key);
         if (!envId || typeof value !== 'string') continue;
         const url = value.trim();
-        if (!isSafeHref(url)) continue;
+        if (!isSafeNavHref(url)) continue;
         urls[envId] = url;
       }
     }
@@ -174,7 +172,7 @@ function normalizeItems(raw: unknown, groupIds: ReadonlySet<string>): NavItem[] 
       ...(groupId !== UNGROUPED_ID && groupIds.has(groupId) ? { groupId } : {}),
       ...(cardColor ? { cardColor } : {}),
       ...(isNavOpenMode(entry.openMode) ? { openMode: entry.openMode } : {}),
-      name: trimTo(entry.name, LIMITS.nameLength) || '未命名站点',
+      name: (typeof entry.name === 'string' && entry.name.trim()) || '未命名站点',
       icon: normalizeNavIcon(entry.icon),
       urls,
     });
@@ -278,8 +276,8 @@ export function validateNavData(raw: unknown): NavValidationResult {
         for (const [envId, url] of Object.entries(item.urls)) {
           if (typeof url !== 'string') {
             errors.push(`items[${index}].urls.${envId} 必须是字符串`);
-          } else if (url.trim() && !isSafeHref(url)) {
-            errors.push(`items[${index}].urls.${envId} 不是合法的 http(s) 地址`);
+          } else if (url.trim() && !isSafeNavHref(url)) {
+            errors.push(`items[${index}].urls.${envId} 不是有效的网址或支持的应用链接`);
           }
         }
       }

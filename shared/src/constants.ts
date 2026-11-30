@@ -13,30 +13,6 @@ export const API_PREFIX = '/api';
 /** 会话 Cookie 名称。 */
 export const SESSION_COOKIE = 'sp_session';
 
-/** 默认存储上限。 */
-export const LIMITS = {
-  /** 导航数据序列化后上限（字节）。 */
-  navDataBytes: 1024 * 1024,
-  /** 单个内嵌站点图标文件上限（编码前字节数）。 */
-  navIconFileBytes: 128 * 1024,
-  /** 非上传图标的字符串长度上限。 */
-  iconLength: 4096,
-  /** 站点名称长度上限。 */
-  nameLength: 128,
-  /** 网址长度上限。 */
-  urlLength: 2048,
-  /** 单次镜像插件体积上限（字节）。 */
-  pluginBytes: 2 * 1024 * 1024,
-  /** 单个仓库索引文件体积上限（字节）。 */
-  repositoryIndexBytes: 256 * 1024,
-  /** 单个插件信息文件体积上限（字节）。 */
-  pluginInfoBytes: 64 * 1024,
-  /** 仓库预览缓存的插件总量上限（字节）。 */
-  repositoryBytes: 32 * 1024 * 1024,
-  /** 单个图标代理响应上限（字节）。 */
-  iconBytes: 512 * 1024,
-} as const;
-
 /** 内置插件描述：核心据此生成默认列表并按同源入口装载。 */
 export interface BuiltinPluginDescriptor {
   /** 插件 ID，约定与目录名一致。 */

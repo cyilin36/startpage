@@ -8,11 +8,10 @@
  */
 import { execFile } from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
-import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
-  LIMITS,
   REPOSITORY_INDEX_FILE,
   defaultInfoPath,
   isSafeRepositoryPath,
@@ -28,10 +27,6 @@ import { randomHex } from './util';
 const REPOSITORY_TIMEOUT_MS = 60_000;
 /** git 命令输出缓冲上限（字节），避免异常输出占满内存。 */
 const GIT_MAX_BUFFER_BYTES = 1024 * 1024;
-/** 预览缓存默认有效期（毫秒）。 */
-const DEFAULT_CACHE_TTL_MS = 10 * 60_000;
-/** 同时保留的预览 token 上限，超出时淘汰最旧项。 */
-const MAX_CACHED_TOKENS = 8;
 /** 数据目录下的仓库临时目录名。 */
 const REPOSITORY_TMP_DIR = '.repo-tmp';
 
@@ -45,10 +40,9 @@ export interface RepositoryPluginSummary {
   info: PluginInfo;
 }
 
-/** 仓库中可安装的单个插件文件；`bytes` 仅在 `resolve` 结果中返回。 */
+/** 仅供服务端安装使用的磁盘快照，文件名由服务端生成。 */
 export interface RepositoryPluginFile extends RepositoryPluginSummary {
-  /** 入口 JS 文件内容。 */
-  bytes: Buffer;
+  file: string;
 }
 
 /** 预览结果：缓存已就绪，安装时凭 `token` 取用。 */
@@ -187,21 +181,10 @@ function toRepositoryCloneError(error: unknown, destDir: string): HttpError {
   return new HttpError(502, `拉取仓库失败：${describeGitFailure(error, destDir)}`);
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    const mb = bytes / (1024 * 1024);
-    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
-  }
-  return `${Math.round(bytes / 1024)} KB`;
-}
-
 /** 解析 git 地址：仅支持 http(s)，可选 `#引用`，返回规范化地址。 */
 export function parseGitSource(source: string): { repoUrl: string; ref?: string } {
   const trimmed = typeof source === 'string' ? source.trim() : '';
   if (!trimmed) throw new HttpError(400, '仓库地址不能为空');
-  if (trimmed.length > LIMITS.urlLength) {
-    throw new HttpError(400, `仓库地址长度不能超过 ${LIMITS.urlLength}`);
-  }
   if (!/^https?:\/\//i.test(trimmed)) {
     throw new HttpError(400, '仓库地址必须是 http(s) 地址');
   }
@@ -278,67 +261,54 @@ function indexItemInfo(item: RepositoryIndexItem): PluginInfo {
   return info;
 }
 
-interface CachedRepository {
-  repository: RepositoryMeta;
-  plugins: Map<string, RepositoryPluginFile>;
-  createdAt: number;
-  expiresAt: number;
-}
-
 export interface RepositoryManagerOptions {
-  /** 数据目录，仓库临时克隆与预览缓存均放在其下的 `.repo-tmp/`。 */
+  /** 数据目录下独立存放克隆临时文件和已发布的预览快照。 */
   dataDir: string;
   /** git 执行器，测试可注入。 */
   runner?: GitRunner;
-  /** 当前时间（毫秒），便于测试过期逻辑。 */
-  now?: () => number;
-  /** 预览缓存有效期（毫秒），默认 10 分钟。 */
-  cacheTtlMs?: number;
 }
 
 /**
  * 仓库预览与解析：克隆后缓存入口文件内容，安装时凭 token 分批取用。
- * token 不因安装而消耗，可在有效期内重复取不同子集。
+ * token 不因安装而消耗，可重复取不同子集；移除磁盘快照后失效。
  */
 export class RepositoryManager {
   private readonly tmpRoot: string;
   private readonly runner: GitRunner;
-  private readonly now: () => number;
-  private readonly cacheTtlMs: number;
-  private readonly cache = new Map<string, CachedRepository>();
+  private readonly previewRoot: string;
 
   constructor(options: RepositoryManagerOptions) {
     this.tmpRoot = path.join(options.dataDir, REPOSITORY_TMP_DIR);
     this.runner = options.runner ?? new GitCliRunner();
-    this.now = options.now ?? (() => Date.now());
-    this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+    this.previewRoot = path.join(options.dataDir, 'repository-previews');
   }
 
   /** 克隆仓库、解析索引、缓存文件，返回预览目录。失败抛 HttpError。 */
   async preview(source: string): Promise<RepositoryCatalog> {
     const { repoUrl, ref } = parseGitSource(source);
-    this.purgeExpired();
 
     const token = randomHex(16);
     const workDir = path.join(this.tmpRoot, token);
     const repoDir = path.join(workDir, 'repo');
-    await mkdir(workDir, { recursive: true });
+    const snapshot = path.join(workDir, 'snapshot');
+    await mkdir(this.tmpRoot, { recursive: true });
+    await mkdir(workDir, { mode: 0o700 });
 
     try {
+      await mkdir(snapshot);
       const commit = await this.cloneRepository(repoUrl, ref, repoDir);
-      const { index, plugins } = await this.readRepositoryFiles(repoDir);
+      const { index, plugins } = await this.readRepositoryFiles(repoDir, snapshot);
 
       const repository: RepositoryMeta = { url: repoUrl, ...(ref ? { ref } : {}), commit };
       if (index.name) repository.name = index.name;
       if (index.description) repository.description = index.description;
       if (index.homepage) repository.homepage = index.homepage;
 
-      this.remember(token, repository, plugins);
-      return {
-        token,
-        repository,
-        plugins: plugins.map(({ id, entryPath, info }) => ({ id, entryPath, info })),
-      };
+      await writeFile(path.join(snapshot, 'catalog.json'), JSON.stringify({ repository, plugins }));
+      await mkdir(this.previewRoot, { recursive: true, mode: 0o700 });
+      // 完整快照一次性发布；失败的预览不会留下可用的 token。
+      await rename(snapshot, path.join(this.previewRoot, token));
+      return { token, repository, plugins };
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -346,12 +316,20 @@ export class RepositoryManager {
 
   /**
    * 凭预览 token 取选中插件文件（不删除缓存，允许分批安装）。
-   * token 不存在或过期抛 404，入口路径不合法抛 400。
+   * token 不存在抛 404，入口路径不合法抛 400。
    */
-  resolve(token: string, entryPaths: readonly string[]): RepositoryResolution {
-    this.purgeExpired();
-    const cached = this.cache.get(token);
-    if (!cached) throw new HttpError(404, '仓库预览已过期，请重新拉取');
+  async resolve(token: string, entryPaths: readonly string[]): Promise<RepositoryResolution> {
+    const missing = () => new HttpError(404, '仓库预览不存在，请重新拉取');
+    if (!/^[0-9a-f]{32}$/.test(token)) throw missing();
+    const snapshot = path.join(this.previewRoot, token);
+    let catalog: Omit<RepositoryCatalog, 'token'>;
+    try {
+      catalog = JSON.parse(await readFile(path.join(snapshot, 'catalog.json'), 'utf8'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw missing();
+      throw error;
+    }
+    const plugins = new Map(catalog.plugins.map((plugin, i) => [plugin.entryPath, { ...plugin, file: path.join(snapshot, String(i)) }]));
     if (!Array.isArray(entryPaths) || entryPaths.length === 0) {
       throw new HttpError(400, '请选择要安装的插件');
     }
@@ -366,11 +344,11 @@ export class RepositoryManager {
         throw new HttpError(400, `插件列表存在重复项：${entryPath}`);
       }
       seen.add(entryPath);
-      const plugin = cached.plugins.get(entryPath);
+      const plugin = plugins.get(entryPath);
       if (!plugin) throw new HttpError(400, `插件不在仓库预览中：${entryPath}`);
       selected.push(plugin);
     }
-    return { repository: cached.repository, plugins: selected };
+    return { repository: catalog.repository, plugins: selected };
   }
 
   private async cloneRepository(
@@ -392,7 +370,8 @@ export class RepositoryManager {
 
   private async readRepositoryFiles(
     repoDir: string,
-  ): Promise<{ index: RepositoryIndex; plugins: RepositoryPluginFile[] }> {
+    snapshot: string,
+  ): Promise<{ index: RepositoryIndex; plugins: RepositoryPluginSummary[] }> {
     let rootReal: string;
     try {
       rootReal = await realpath(repoDir);
@@ -405,12 +384,6 @@ export class RepositoryManager {
     const indexStat = await stat(indexPath).catch(() => undefined);
     if (!indexStat?.isFile()) {
       throw new HttpError(400, '仓库根目录缺少 startpage-plugins.json');
-    }
-    if (indexStat.size > LIMITS.repositoryIndexBytes) {
-      throw new HttpError(
-        413,
-        `仓库索引文件超过 ${formatBytes(LIMITS.repositoryIndexBytes)} 上限`,
-      );
     }
 
     let indexText: string;
@@ -431,8 +404,7 @@ export class RepositoryManager {
     }
     const index = validation.value;
 
-    const plugins: RepositoryPluginFile[] = [];
-    let totalBytes = 0;
+    const plugins: RepositoryPluginSummary[] = [];
     for (const item of index.plugins) {
       if (!isSafeRepositoryPath(item.entry, ['.js', '.mjs'])) {
         throw new HttpError(400, `仓库索引中的入口路径不合法：${item.entry}`);
@@ -445,30 +417,12 @@ export class RepositoryManager {
       if (!entryStat?.isFile()) {
         throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
       }
-      if (entryStat.size > LIMITS.pluginBytes) {
-        throw new HttpError(
-          413,
-          `插件入口文件超过 ${formatBytes(LIMITS.pluginBytes)} 上限：${item.entry}`,
-        );
-      }
-      let bytes: Buffer;
-      try {
-        bytes = await readFile(entryFile);
-      } catch {
-        throw new HttpError(400, `无法读取插件入口文件：${item.entry}`);
-      }
-      totalBytes += bytes.byteLength;
-      if (totalBytes > LIMITS.repositoryBytes) {
-        throw new HttpError(
-          413,
-          `仓库插件总大小超过 ${formatBytes(LIMITS.repositoryBytes)} 上限`,
-        );
-      }
+      // 快照路径不含仓库提供的路径片段，也不保留克隆中的符号链接。
+      await copyFile(entryFile, path.join(snapshot, String(plugins.length)));
       plugins.push({
         id: item.id,
         entryPath: item.entry,
         info: await this.readPluginInfo(rootReal, item),
-        bytes,
       });
     }
 
@@ -519,12 +473,6 @@ export class RepositoryManager {
     if (!infoFile) return undefined;
     const infoStat = await stat(infoFile).catch(() => undefined);
     if (!infoStat?.isFile()) return undefined;
-    if (infoStat.size > LIMITS.pluginInfoBytes) {
-      throw new HttpError(
-        413,
-        `插件信息文件超过 ${formatBytes(LIMITS.pluginInfoBytes)} 上限：${relativePath}`,
-      );
-    }
 
     let text: string;
     try {
@@ -539,40 +487,5 @@ export class RepositoryManager {
       throw new HttpError(400, `插件信息文件不是合法的 JSON：${relativePath}`);
     }
     return normalizePluginInfo(parsed, pluginId);
-  }
-
-  private remember(
-    token: string,
-    repository: RepositoryMeta,
-    plugins: readonly RepositoryPluginFile[],
-  ): void {
-    this.purgeExpired();
-    while (this.cache.size >= MAX_CACHED_TOKENS) {
-      let oldestToken: string | undefined;
-      let oldestAt = Number.POSITIVE_INFINITY;
-      for (const [key, entry] of this.cache) {
-        if (entry.createdAt < oldestAt) {
-          oldestAt = entry.createdAt;
-          oldestToken = key;
-        }
-      }
-      if (!oldestToken) break;
-      this.cache.delete(oldestToken);
-    }
-
-    const now = this.now();
-    this.cache.set(token, {
-      repository,
-      plugins: new Map(plugins.map((plugin) => [plugin.entryPath, plugin])),
-      createdAt: now,
-      expiresAt: now + this.cacheTtlMs,
-    });
-  }
-
-  private purgeExpired(): void {
-    const now = this.now();
-    for (const [token, entry] of this.cache) {
-      if (entry.expiresAt <= now) this.cache.delete(token);
-    }
   }
 }

@@ -1,4 +1,4 @@
-import { LIMITS, uid, UNGROUPED_ID, UNGROUPED_NAME } from '@shared';
+import { uid, UNGROUPED_ID, UNGROUPED_NAME } from '@shared';
 import type { NavData, NavGroup, NavItem } from '@shared';
 
 /** 缺少分组信息的旧数据按原站点顺序展示，不在读取时写回。 */
@@ -26,7 +26,7 @@ function freshGroupId(groups: NavGroup[]): string {
 export function addGroup(nav: NavData, name: string): NavData {
   name = name.trim();
   const groups = groupList(nav);
-  if (!name || name.length > LIMITS.nameLength || groups.some(group => group.name === name)) return nav;
+  if (!name || groups.some(group => group.name === name)) return nav;
   const id = name === UNGROUPED_NAME ? UNGROUPED_ID : freshGroupId(groups);
   return { ...nav, groups: [...groups, { id, name }] };
 }
@@ -34,7 +34,7 @@ export function addGroup(nav: NavData, name: string): NavData {
 export function renameGroup(nav: NavData, id: string, name: string): NavData {
   name = name.trim();
   const groups = groupList(nav);
-  if (!groups.some(group => group.id === id) || !name || name.length > LIMITS.nameLength || groups.some(group => group.name === name)) return nav;
+  if (!groups.some(group => group.id === id) || !name || groups.some(group => group.name === name)) return nav;
   // “未分组”的名称和 ID 在存储格式中成对出现，跨此边界改名时同时迁移成员。
   const nextId = name === UNGROUPED_NAME ? UNGROUPED_ID : id === UNGROUPED_ID ? freshGroupId(groups) : id;
   return {

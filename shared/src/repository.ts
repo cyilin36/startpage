@@ -57,7 +57,7 @@ function readText(
   key: string,
   errors: string[] | null,
   path: string,
-  maxLength: number,
+  maxLength?: number,
 ): string | undefined {
   const value = raw[key];
   if (value === undefined) return undefined;
@@ -66,7 +66,7 @@ function readText(
     return undefined;
   }
   const trimmed = value.trim();
-  if (trimmed.length > maxLength) {
+  if (maxLength !== undefined && trimmed.length > maxLength) {
     errors?.push(`${path}.${key} 长度不能超过 ${maxLength}`);
     return undefined;
   }
@@ -110,7 +110,7 @@ export function normalizePluginPrerequisites(
     seen.add(id);
     const item: PluginPrerequisite = { id };
     const name = readText(entry, 'name', null, '', 64);
-    const url = readText(entry, 'url', null, '', 2048);
+    const url = readText(entry, 'url', null, '');
     if (name) item.name = name;
     if (url && /^https?:\/\//i.test(url) && isSafeHref(url)) item.url = url;
     items.push(item);
@@ -126,9 +126,9 @@ export function normalizePluginInfo(raw: unknown, ownerId?: string): PluginInfo 
   const version = readText(raw, 'version', null, '', 32);
   const description = readText(raw, 'description', null, '', 500);
   const author = readText(raw, 'author', null, '', 100);
-  const homepage = readText(raw, 'homepage', null, '', 2048);
+  const homepage = readText(raw, 'homepage', null, '');
   const license = readText(raw, 'license', null, '', 64);
-  const repository = readText(raw, 'repository', null, '', 2048);
+  const repository = readText(raw, 'repository', null, '');
   const changelog = readText(raw, 'changelog', null, '', 20000);
   const tags = readTags(raw, null, '');
   const prerequisites = normalizePluginPrerequisites(raw.prerequisites, ownerId);
@@ -178,12 +178,12 @@ export function mergePluginInfo(
 function readOriginText(
   raw: Record<string, unknown>,
   key: string,
-  maxLength: number,
+  maxLength?: number,
 ): string | undefined {
   const value = raw[key];
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.length > maxLength) return undefined;
+  if (!trimmed || (maxLength !== undefined && trimmed.length > maxLength)) return undefined;
   return trimmed;
 }
 
@@ -192,10 +192,10 @@ export function normalizePluginOrigin(raw: unknown): PluginOrigin | undefined {
   if (!isPlainObject(raw)) return undefined;
   const kind = raw.kind;
   if (kind !== 'builtin' && kind !== 'url' && kind !== 'git') return undefined;
-  const source = readOriginText(raw, 'source', 2048);
+  const source = readOriginText(raw, 'source');
   if (!source) return undefined;
   const origin: PluginOrigin = { kind, source };
-  const repo = readOriginText(raw, 'repo', 2048);
+  const repo = readOriginText(raw, 'repo');
   const ref = readOriginText(raw, 'ref', 128);
   const path = readOriginText(raw, 'path', 255);
   const commit = readOriginText(raw, 'commit', 64);
@@ -248,7 +248,7 @@ export function validateRepositoryIndex(
   }
   const name = readText(raw, 'name', errors, 'index', 80);
   const description = readText(raw, 'description', errors, 'index', 1000);
-  const homepage = readText(raw, 'homepage', errors, 'index', 2048);
+  const homepage = readText(raw, 'homepage', errors, 'index');
 
   const plugins: RepositoryIndexItem[] = [];
   if (!Array.isArray(raw.plugins) || raw.plugins.length === 0) {
@@ -282,7 +282,7 @@ export function validateRepositoryIndex(
       const descriptionValue = readText(item, 'description', errors, path, 500);
       const version = readText(item, 'version', errors, path, 32);
       const author = readText(item, 'author', errors, path, 100);
-      const homepageValue = readText(item, 'homepage', errors, path, 2048);
+      const homepageValue = readText(item, 'homepage', errors, path);
       const license = readText(item, 'license', errors, path, 64);
       const info = validateInfoFile(item, errors, path);
       const tags = readTags(item, errors, path);

@@ -1,7 +1,7 @@
 /** 搜索配置归一化、旧配置迁移与搜索 URL 构造。 */
 import {
-  DEFAULT_SEARCH_TEMPLATE, LIMITS, isSettingsFileValue,
-  isUsableSearchTemplate, migrateLegacySearchConfig, trimTo,
+  DEFAULT_SEARCH_TEMPLATE, isSettingsFileValue,
+  isUsableSearchTemplate, migrateLegacySearchConfig,
 } from '@shared';
 import type { SettingsFileValue } from '@shared';
 export { DEFAULT_SEARCH_TEMPLATE, isUsableSearchTemplate } from '@shared';
@@ -79,8 +79,8 @@ export function normalizeSearchConfig(raw: unknown): SearchConfig {
   if (Array.isArray(source.customEngines)) {
     for (const [index, item] of source.customEngines.entries()) {
       const entry = asRecord(item);
-      const label = trimTo(asString(entry.label), 60);
-      const template = trimTo(asString(entry.template), LIMITS.urlLength);
+      const label = asString(entry.label).trim();
+      const template = asString(entry.template).trim();
       if (!label || !isUsableSearchTemplate(template)) continue;
       let id = asString(entry.id).trim();
       if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id) || usedIds.has(id) || id === 'custom') {
@@ -97,9 +97,9 @@ export function normalizeSearchConfig(raw: unknown): SearchConfig {
   return {
     engine: [...SEARCH_ENGINES, ...customEngines].some(entry => entry.id === requested) ? requested : defaults.engine,
     customEngines,
-    placeholder: trimTo(asString(source.placeholder, defaults.placeholder), 60) || defaults.placeholder,
+    placeholder: asString(source.placeholder, defaults.placeholder).trim() || defaults.placeholder,
     openInNewTab: typeof source.openInNewTab === 'boolean' ? source.openInNewTab : defaults.openInNewTab,
-    siteName: trimTo(asString(source.siteName, defaults.siteName), LIMITS.nameLength),
+    siteName: asString(source.siteName, defaults.siteName).trim(),
     showClock: typeof source.showClock === 'boolean' ? source.showClock : defaults.showClock,
     showSeconds: typeof source.showSeconds === 'boolean' ? source.showSeconds : defaults.showSeconds,
     showDate: typeof source.showDate === 'boolean' ? source.showDate : defaults.showDate,

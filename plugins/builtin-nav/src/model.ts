@@ -9,15 +9,13 @@ import {
   ENV_OVERRIDE_STORAGE_KEY,
   findBuiltin,
   isNavOpenMode,
-  isSafeHref,
-  LIMITS,
+  isSafeNavHref,
   nextEnvId,
   nextNavItemId,
   normalizeCardColor,
   navIconError,
   normalizeNavIcon,
   resolveIcon,
-  trimTo,
 } from '@shared';
 import type { NavData, NavItem, NavOpenMode, NavWriteResult, ResolvedIcon } from '@shared';
 import type { StorageLike } from '../../_shared/dom';
@@ -122,13 +120,13 @@ export interface NavItemDraft {
   urls: Record<string, string>;
 }
 
-/** 过滤掉空值与非法地址，保留合法的 http(s) 网址。 */
+/** 过滤空值与不受支持的站点地址。 */
 export function sanitizeUrls(raw: unknown): Record<string, string> {
   const result: Record<string, string> = {};
   const source = asRecord(raw);
   for (const mode of ['default', 'lan'] as const) {
     const url = source[mode];
-    if (typeof url === 'string' && isSafeHref(url)) result[mode] = url.trim();
+    if (typeof url === 'string' && isSafeNavHref(url)) result[mode] = url.trim();
   }
   return result;
 }
@@ -138,9 +136,6 @@ export function validateItemDraft(draft: Partial<NavItemDraft>): string[] {
   const errors: string[] = [];
   const name = typeof draft.name === 'string' ? draft.name.trim() : '';
   if (!name) errors.push('站点名称不能为空');
-  else if (name.length > LIMITS.nameLength) {
-    errors.push(`站点名称最多 ${LIMITS.nameLength} 个字符`);
-  }
   const icon = typeof draft.icon === 'string' ? draft.icon.trim() : '';
   const iconError = navIconError(icon);
   if (iconError) errors.push(iconError);
@@ -153,8 +148,7 @@ export function validateItemDraft(draft: Partial<NavItemDraft>): string[] {
   for (const [envId, rawUrl] of Object.entries(draft.urls ?? {})) {
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (!url) continue;
-    if (url.length > LIMITS.urlLength) errors.push(`「${envId}」的网址过长`);
-    else if (!isSafeHref(url)) errors.push(`「${envId}」的网址不是合法的 http(s) 地址`);
+    if (!isSafeNavHref(url)) errors.push(`「${envId}」不是有效的网址或支持的应用链接`);
   }
   return errors;
 }
@@ -170,7 +164,7 @@ export function createNavItem(
     ...(cardColor ? { cardColor } : {}),
     ...(isNavOpenMode(draft.openMode) ? { openMode: draft.openMode } : {}),
     id: nextNavItemId(next.items),
-    name: trimTo(draft.name, LIMITS.nameLength) || '未命名站点',
+    name: asString(draft.name).trim() || '未命名站点',
     icon: normalizeNavIcon(draft.icon),
     urls: sanitizeUrls(draft.urls),
   };
@@ -183,7 +177,7 @@ export function updateNavItem(nav: NavData, itemId: string, draft: NavItemDraft)
   const next = cloneNavData(nav);
   const item = next.items.find((entry) => entry.id === itemId);
   if (!item) return next;
-  const name = trimTo(draft.name, LIMITS.nameLength);
+  const name = asString(draft.name).trim();
   if (name) item.name = name;
   item.icon = normalizeNavIcon(draft.icon);
   if (draft.cardColor !== undefined) {
@@ -197,7 +191,7 @@ export function updateNavItem(nav: NavData, itemId: string, draft: NavItemDraft)
   for (const mode of ['default', 'lan'] as const) {
     if (!Object.hasOwn(draft.urls, mode)) continue;
     const url = draft.urls[mode];
-    if (isSafeHref(url)) item.urls[mode] = url.trim();
+    if (isSafeNavHref(url)) item.urls[mode] = url.trim();
     else delete item.urls[mode];
   }
   return next;
@@ -230,14 +224,14 @@ export function setActiveEnv(nav: NavData, envId: string): NavData {
 export function addEnv(nav: NavData, label: string): { nav: NavData; envId: string } {
   const next = cloneNavData(nav);
   const envId = nextEnvId(next.envs);
-  next.envs.push({ id: envId, label: trimTo(label, 64) || envId });
+  next.envs.push({ id: envId, label: asString(label).trim() || envId });
   return { nav: next, envId };
 }
 
 export function renameEnv(nav: NavData, envId: string, label: string): NavData {
   const next = cloneNavData(nav);
   const env = next.envs.find((entry) => entry.id === envId);
-  const trimmed = trimTo(label, 64);
+  const trimmed = asString(label).trim();
   if (env && trimmed) env.label = trimmed;
   return next;
 }
@@ -277,8 +271,10 @@ export function buildNavCards(
 ): NavCardModel[] {
   const other = displayEnv === 'lan' ? 'default' : 'lan';
   return nav.items.map((item) => {
-    const fallbackEnv = !item.urls[displayEnv] && item.urls[other] ? other : null;
-    const url = item.urls[displayEnv] || item.urls[other] || '';
+    const preferred = item.urls[displayEnv];
+    const current = isSafeNavHref(preferred) ? preferred : '';
+    const fallbackEnv = !current && isSafeNavHref(item.urls[other]) ? other : null;
+    const url = current || (fallbackEnv ? item.urls[fallbackEnv] : '');
     return {
       id: item.id,
       name: item.name,
@@ -338,7 +334,7 @@ export function readEnvOverride(storage: StorageLike | null | undefined): string
   } catch {
     // 兼容早期直接写入环境 ID 的裸字符串。
     const legacy = raw.trim();
-    return /^[a-z0-9._-]{1,64}$/i.test(legacy) ? legacy : null;
+    return /^[a-z0-9._-]+$/i.test(legacy) ? legacy : null;
   }
 }
 

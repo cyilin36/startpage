@@ -20,8 +20,6 @@ export const MAX_JSON_BODY_BYTES = Number.POSITIVE_INFINITY;
 export const ICON_PROXY_TIMEOUT_MS = 8_000;
 /** 远程插件镜像上游超时。 */
 export const MIRROR_TIMEOUT_MS = 15_000;
-/** 会话有效期。 */
-export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** 服务端全部可配置项。`createApp` / `startServer` 接受其部分字段覆盖环境变量。 */
 export interface AppOptions {

@@ -40,7 +40,7 @@ export function cloneJson<T>(value: T): T {
  */
 export async function writeFileAtomic(
   filePath: string,
-  data: string | Uint8Array,
+  data: string | Uint8Array | AsyncIterable<Uint8Array>,
 ): Promise<void> {
   const dir = path.dirname(filePath);
   await mkdir(dir, { recursive: true });

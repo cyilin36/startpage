@@ -1,17 +1,15 @@
 /**
  * 图标代理：抓取远程图标并按 URL 散列缓存到数据目录。
  *
- * 安全约束：仅允许 http/https；拒绝云元数据地址（含重定向目标）；上游超时 8s；
- * 单图上限 512KB；失败统一返回 JSON 错误由路由层输出。
+ * 每次重定向都校验地址，只缓存完整响应。
  */
-import { LIMITS } from '@shared';
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import type { DataStore } from './store';
 import { ICON_PROXY_TIMEOUT_MS } from './config';
 import {
   HttpError,
-  PayloadTooLargeError,
   fetchWithTimeout,
-  readResponseBytes,
 } from './http';
 import {
   extensionForMime,
@@ -28,8 +26,6 @@ const BLOCKED_ICON_HOSTS: ReadonlySet<string> = new Set([
   'metadata.goog',
   'metadata.azure.internal',
 ]);
-
-const MAX_REDIRECTS = 3;
 
 export function isBlockedIconHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
@@ -51,7 +47,7 @@ function assertAllowedIconUrl(url: URL): void {
 }
 
 export interface IconProxyResult {
-  data: Buffer;
+  data: Readable;
   contentType: string;
   ext: string;
   /** 是否命中本地缓存。 */
@@ -64,12 +60,10 @@ export async function proxyIcon(
   rawUrl: unknown,
   fetchImpl: typeof fetch,
   timeoutMs: number = ICON_PROXY_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<IconProxyResult> {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
     throw new HttpError(400, '缺少 url 参数');
-  }
-  if (rawUrl.length > LIMITS.urlLength) {
-    throw new HttpError(400, '图标地址过长');
   }
   let target: URL;
   try {
@@ -83,7 +77,7 @@ export async function proxyIcon(
   const cached = await store.readIconCache(cacheKey);
   if (cached) {
     return {
-      data: cached.data,
+      data: createReadStream(cached.file),
       contentType: mimeForExtension(`.${cached.ext}`) ?? 'application/octet-stream',
       ext: cached.ext,
       cached: true,
@@ -91,10 +85,15 @@ export async function proxyIcon(
   }
 
   let current = target;
-  let response: Response | null = null;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+  let response: Response;
+  const visited = new Set<string>();
+  for (;;) {
+    current.hash = '';
+    if (visited.has(current.href)) throw new HttpError(502, '图标地址重定向循环');
+    visited.add(current.href);
     assertAllowedIconUrl(current);
     const res = await fetchWithTimeout(fetchImpl, current.href, timeoutMs, {
+      signal,
       redirect: 'manual',
       headers: {
         accept: 'image/*,*/*;q=0.8',
@@ -114,14 +113,10 @@ export async function proxyIcon(
         throw new HttpError(502, '图标源返回了非法重定向地址');
       }
       current = next;
-      response = null;
       continue;
     }
     response = res;
     break;
-  }
-  if (!response) {
-    throw new HttpError(502, '图标地址重定向次数过多');
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
@@ -138,17 +133,20 @@ export async function proxyIcon(
     throw new HttpError(502, `图标源响应不是图片${mime ? `：${mime}` : ''}`);
   }
 
-  let data: Buffer;
-  try {
-    data = await readResponseBytes(response, LIMITS.iconBytes);
-  } catch (error) {
-    if (error instanceof PayloadTooLargeError) {
-      throw new HttpError(502, `图标超过 ${Math.floor(LIMITS.iconBytes / 1024)}KB 上限`);
-    }
-    throw error;
-  }
-  if (data.length === 0) {
-    throw new HttpError(502, '图标内容为空');
+  if (!response.body) throw new HttpError(502, '图标内容为空');
+  const reader = response.body.getReader();
+  let first = await reader.read();
+  while (!first.done && !first.value.length) first = await reader.read();
+  if (first.done) throw new HttpError(502, '图标内容为空');
+  async function* chunks(initial: Uint8Array) {
+    try {
+      yield initial;
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) return;
+        yield next.value;
+      }
+    } finally { await reader.cancel().catch(() => undefined); }
   }
 
   const ext = extensionForMime(mime) ?? urlExtension ?? 'bin';
@@ -157,8 +155,9 @@ export async function proxyIcon(
       ? 'image/jpeg'
       : mime
     : (mimeForExtension(`.${ext}`) ?? 'application/octet-stream');
-  if (ext !== 'bin') {
-    await store.writeIconCache(cacheKey, ext, data);
-  }
+  const bytes = chunks(first.value);
+  const data = ext === 'bin'
+    ? Readable.from(bytes)
+    : createReadStream(await store.writeIconCache(cacheKey, ext, bytes));
   return { data, contentType, ext, cached: false };
 }

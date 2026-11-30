@@ -1,4 +1,4 @@
-import { LIMITS, UNGROUPED_ID, normalizeCardColor, siteFallbackText, type ServerState } from '@shared';
+import { UNGROUPED_ID, normalizeCardColor, siteFallbackText, type ServerState } from '@shared';
 import { groupList } from '../../../plugins/builtin-nav/src/groups';
 import { normalizeViewConfig, viewCssVars, type ViewConfig } from '../../../plugins/builtin-nav/src/model';
 import { NAV_STYLES } from '../../../plugins/builtin-nav/src/nav-style';
@@ -20,7 +20,7 @@ function appearance(raw: unknown): Appearance {
 }
 
 function displayOrigin(value: unknown): string {
-  if (typeof value !== 'string' || !value || value.length > LIMITS.urlLength) return '';
+  if (typeof value !== 'string' || !value) return '';
   try {
     const url = new URL(value);
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : '';
@@ -32,7 +32,7 @@ function validScope(scope: unknown): scope is string {
 }
 
 function validName(name: unknown): name is string {
-  return typeof name === 'string' && name.length > 0 && name.length <= LIMITS.nameLength;
+  return typeof name === 'string' && name.length > 0;
 }
 
 export function clearNavPreview(storage: Storage | null): void {

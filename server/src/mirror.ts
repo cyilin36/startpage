@@ -3,15 +3,11 @@
  * - 同源相对路径（如 `/plugins/foo.js`）直接作为入口，由静态托管分发；
  * - 远程 http(s) 地址抓取后镜像到数据目录，返回同源资产入口。
  */
-import { LIMITS } from '@shared';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import type { DataStore } from './store';
 import { MIRROR_TIMEOUT_MS } from './config';
-import {
-  HttpError,
-  PayloadTooLargeError,
-  fetchWithTimeout,
-  readResponseBytes,
-} from './http';
+import { HttpError, fetchWithTimeout } from './http';
 
 const SAFE_RELATIVE_ENTRY = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/;
 
@@ -19,7 +15,7 @@ const SAFE_RELATIVE_ENTRY = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/;
 export function isSafeSameOriginEntry(entry: unknown): entry is string {
   if (typeof entry !== 'string') return false;
   const trimmed = entry.trim();
-  if (!trimmed || trimmed.length > LIMITS.urlLength) return false;
+  if (!trimmed) return false;
   if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return false;
   if (trimmed.includes('\\') || trimmed.includes('?') || trimmed.includes('#')) return false;
   if (!SAFE_RELATIVE_ENTRY.test(trimmed)) return false;
@@ -43,7 +39,7 @@ export interface MirrorResult {
   bytes?: number;
 }
 
-/** 解析并镜像插件来源；失败抛 HttpError（400/413/502/504）。 */
+/** 解析并镜像插件来源；远程入口流式写入数据目录。 */
 export async function mirrorPlugin(
   store: DataStore,
   source: string,
@@ -54,9 +50,6 @@ export async function mirrorPlugin(
     throw new HttpError(400, 'source 必须是非空字符串');
   }
   const trimmed = source.trim();
-  if (trimmed.length > LIMITS.urlLength) {
-    throw new HttpError(400, '插件来源地址过长');
-  }
 
   // 同源相对路径：直接交给静态托管，无需抓取。
   if (trimmed.startsWith('/')) {
@@ -91,22 +84,8 @@ export async function mirrorPlugin(
     throw new HttpError(502, `抓取插件失败：HTTP ${response.status}`);
   }
 
-  let bytes: Buffer;
-  try {
-    bytes = await readResponseBytes(response, LIMITS.pluginBytes);
-  } catch (error) {
-    if (error instanceof PayloadTooLargeError) {
-      throw new HttpError(
-        413,
-        `插件体积超过 ${Math.floor(LIMITS.pluginBytes / 1024 / 1024)}MB 上限`,
-      );
-    }
-    throw error;
-  }
-  if (bytes.length === 0) {
-    throw new HttpError(502, '插件内容为空');
-  }
-
-  const record = await store.savePluginAsset(bytes);
+  if (!response.body) throw new HttpError(502, '插件内容为空');
+  const stream = Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>);
+  const record = await store.savePluginAssetStream(stream, { rejectEmpty: true });
   return { entry: record.entry, hash: record.hash, bytes: record.bytes };
 }

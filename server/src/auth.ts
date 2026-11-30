@@ -1,7 +1,7 @@
 /**
  * 鉴权：scrypt 密码散列、HMAC 签名会话 Cookie、Bearer 兼容。
  *
- * 会话无服务端存储：Cookie 值为 `v1.<payload>.<hmac>`，payload 内含签发与过期时间，
+ * 新会话使用 `v2.<payload>.<hmac>`，不设服务端到期时间；旧版 v1 仍按原期限校验。
  * 签名密钥保存在 `auth.json`，因此重启服务后已登录会话仍然有效。
  */
 import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
@@ -9,7 +9,6 @@ import type { ScryptOptions } from 'node:crypto';
 import { SESSION_COOKIE } from '@shared';
 import type { AuthState } from '@shared';
 import type { AppOptions } from './config';
-import { SESSION_TTL_MS } from './config';
 import { HttpError } from './http';
 import type { DataStore } from './store';
 import type { AuthFile, StoredPassword } from './types';
@@ -21,11 +20,8 @@ const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 32;
 const SCRYPT_MAXMEM = 64 * 1024 * 1024;
 
-/** 访问密码长度约束。 */
-export const PASSWORD_MIN_LENGTH = 1;
-export const PASSWORD_MAX_LENGTH = 256;
-
-const SESSION_VERSION = 'v1';
+const SESSION_VERSION = 'v2';
+const LEGACY_SESSION_VERSION = 'v1';
 const SESSION_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 function scryptAsync(
@@ -82,15 +78,14 @@ export async function verifyStoredPassword(
   }
 }
 
-const SESSION_COOKIE_MAX_AGE = Math.floor(SESSION_TTL_MS / 1000);
-
 export function buildSessionCookie(token: string, secure: boolean): string {
   const parts = [
     `${SESSION_COOKIE}=${token}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${SESSION_COOKIE_MAX_AGE}`,
+    // 持久 Cookie：实际保留时长由浏览器的有效期上限、清理策略决定。
+    'Expires=Fri, 31 Dec 9999 23:59:59 GMT',
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');
@@ -208,38 +203,38 @@ export class AuthManager {
     return secret;
   }
 
-  private async createSession(): Promise<string> {
+  private async signSession(version: string, payload: string): Promise<string> {
     const secret = await this.ensureSecret();
-    const issuedAt = this.now();
-    const payload = Buffer.from(
-      JSON.stringify({ iat: issuedAt, exp: issuedAt + SESSION_TTL_MS }),
-      'utf8',
-    ).toString('base64url');
-    const signature = createHmac('sha256', secret)
-      .update(`${SESSION_VERSION}.${payload}`)
-      .digest('base64url');
+    // 环境密码变更不会写入 auth.json，故将新版会话的签名密钥绑定到当前环境密码。
+    const key = version === SESSION_VERSION && this.options.envPassword
+      ? createHmac('sha256', secret).update('env-password\0').update(this.options.envPassword).digest()
+      : secret;
+    return createHmac('sha256', key).update(`${version}.${payload}`).digest('base64url');
+  }
+
+  private async createSession(): Promise<string> {
+    const payload = Buffer.from(JSON.stringify({ iat: this.now() })).toString('base64url');
+    const signature = await this.signSession(SESSION_VERSION, payload);
     return `${SESSION_VERSION}.${payload}.${signature}`;
   }
 
   private async verifySession(token: string): Promise<boolean> {
     try {
       const parts = token.split('.');
-      if (parts.length !== 3 || parts[0] !== SESSION_VERSION) return false;
-      const payloadPart = parts[1] ?? '';
-      const signaturePart = parts[2] ?? '';
-      const secret = await this.ensureSecret();
-      const expected = createHmac('sha256', secret)
-        .update(`${SESSION_VERSION}.${payloadPart}`)
-        .digest('base64url');
+      const [version, payloadPart, signaturePart] = parts;
+      if (parts.length !== 3 || (version !== SESSION_VERSION && version !== LEGACY_SESSION_VERSION)) return false;
+      if (!payloadPart || !signaturePart) return false;
+      const expected = await this.signSession(version, payloadPart);
       if (signaturePart.length !== expected.length) return false;
       if (!timingSafeEqual(Buffer.from(signaturePart), Buffer.from(expected))) return false;
       const decoded = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8')) as unknown;
       if (typeof decoded !== 'object' || decoded === null) return false;
       const payload = decoded as { iat?: unknown; exp?: unknown };
-      if (typeof payload.iat !== 'number' || typeof payload.exp !== 'number') return false;
       const now = this.now();
-      if (payload.exp <= now) return false;
-      if (payload.iat > now + SESSION_CLOCK_SKEW_MS) return false;
+      if (typeof payload.iat !== 'number' || !Number.isSafeInteger(payload.iat) || payload.iat > now + SESSION_CLOCK_SKEW_MS) return false;
+      if (version === LEGACY_SESSION_VERSION) {
+        return typeof payload.exp === 'number' && Number.isSafeInteger(payload.exp) && payload.exp > now;
+      }
       return true;
     } catch {
       return false;

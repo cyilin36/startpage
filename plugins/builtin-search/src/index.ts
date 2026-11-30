@@ -5,7 +5,7 @@
  * 全屏容器铺满但指针穿透，只有搜索卡片与下拉接收指针事件。
  */
 import type { PluginContext, PluginManifest, PluginModule } from '@shared';
-import { LIMITS, throttle } from '@shared';
+import { throttle } from '@shared';
 import {
   bindOverlayDismiss,
   createOverlay,
@@ -66,7 +66,6 @@ const manifest: PluginManifest = {
             key: 'search.placeholder',
             type: 'text',
             label: '输入框提示',
-            maxLength: 60,
             default: DEFAULT_PLACEHOLDER,
           },
           {
@@ -87,12 +86,11 @@ const manifest: PluginManifest = {
           label: '搜索引擎列表',
           itemLabel: '搜索引擎',
           fields: [
-            { key: 'label', type: 'text', label: '名称', required: true, maxLength: 60, placeholder: '例如：维基百科' },
+            { key: 'label', type: 'text', label: '名称', required: true, placeholder: '例如：维基百科' },
             {
               key: 'template', type: 'text', label: '搜索地址', required: true,
               description: '仅支持 http(s) 地址，使用 {q} 代表搜索内容。',
               placeholder: 'https://example.com/search?q={q}',
-              maxLength: LIMITS.urlLength,
               format: 'search-url-template',
             },
             { key: 'icon', type: 'file', label: '图标', accept: 'image/*' },
@@ -105,7 +103,7 @@ const manifest: PluginManifest = {
         fields: [
           {
             key: 'search.siteName', type: 'text', label: '站点名称', default: DEFAULT_SEARCH_HEADER.siteName,
-            maxLength: LIMITS.nameLength, description: '仅显示在搜索框上方，留空则隐藏；不影响浏览器标签页名称。',
+            description: '仅显示在搜索框上方，留空则隐藏；不影响浏览器标签页名称。',
           },
           { key: 'search.showClock', type: 'boolean', label: '显示本地时间', default: DEFAULT_SEARCH_HEADER.showClock },
           { key: 'search.showSeconds', type: 'boolean', label: '显示秒数', default: DEFAULT_SEARCH_HEADER.showSeconds },

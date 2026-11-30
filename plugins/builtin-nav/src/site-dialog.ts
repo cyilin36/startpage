@@ -1,4 +1,4 @@
-import { isNavOpenMode, isSafeHref, LIMITS, type NavOpenMode } from '@shared';
+import { isNavOpenMode, isSafeNavHref, type NavOpenMode } from '@shared';
 import { createColorPicker } from '../../_shared/color-picker';
 import { COLOR_PICKER_STYLES } from '../../_shared/color-picker-style';
 import { el, makeButton, svgIcon } from '../../_shared/dom';
@@ -177,10 +177,9 @@ export function openSiteDialog(host: HTMLElement, options: SiteDialogOptions): {
     clearError();
     const values: SiteDialogValues = { icon: icon.read(), name: name.value.trim(), defaultUrl: defaultUrl.value.trim(), lanUrl: lanUrl.value.trim(), color: picker.read(), openMode: isNavOpenMode(mode.value) ? mode.value : 'inherit' };
     if (!values.name) return showError('站点名称不能为空。', name);
-    if (values.name.length > LIMITS.nameLength) return showError(`站点名称最多 ${LIMITS.nameLength} 个字符。`, name);
     for (const [input, label] of [[defaultUrl, '默认地址'], [lanUrl, '内网地址']] as const) {
       const url = input.value.trim();
-      if (url && !isSafeHref(url)) return showError(`${label}必须是有效的 HTTP 或 HTTPS 网址，且不超过 ${LIMITS.urlLength} 个字符。`, input);
+      if (url && !isSafeNavHref(url)) return showError(`${label}必须是 HTTP(S) 网址，或邮件、电话、短信、地图链接。`, input);
     }
     void commit(() => options.onSave(values));
   });
