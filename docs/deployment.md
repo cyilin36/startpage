@@ -112,7 +112,7 @@ server {
 }
 ```
 
-仅当所有请求均经过可信代理，且代理覆盖客户端传入的转发头时，可设置 `STARTPAGE_TRUST_PROXY=1`：服务将使用 `X-Forwarded-For` 按客户端 IP 限制登录频率，并根据 `X-Forwarded-Proto` 为 HTTPS 会话设置 `Secure` Cookie。
+仅当所有请求均经过可信代理，且代理覆盖客户端传入的 `X-Forwarded-Proto` 时，可设置 `STARTPAGE_TRUST_PROXY=1`，以便服务为 HTTPS 会话设置 `Secure` Cookie。应用不限制登录尝试次数；如需限制，可在反向代理中配置。
 
 ## 数据与备份
 

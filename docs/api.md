@@ -36,7 +36,7 @@
 | GET | `/api/plugins/:id/storage` | 读取插件私有数据：`{ ok, data, updatedAt? }`；未保存过时 `data` 为 `{}` |
 | PUT | `/api/plugins/:id/storage` | `{ data }` 整体写入插件私有数据（不设体积配额）→ `{ ok, updatedAt }` |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
-| POST | `/api/plugins/repository/preview` | `{ source }` 拉取 git 仓库、解析索引并缓存入口内容，返回 `{ ok, token, repository, plugins }` |
+| POST | `/api/plugins/repository/preview` | `{ source }` 临时拉取 git 仓库，返回 `{ ok, token, repository, plugins }` 后不保留副本 |
 | POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
 | GET | `/api/plugins/assets/:file` | 返回已镜像的插件 JS |
 | GET、HEAD | `/api/settings/assets/:hash` | 读取当前壁纸或标签页图标；按会话鉴权，支持 `ETag` 条件请求 |
@@ -147,12 +147,11 @@
 | 状态码 | 场景 |
 | --- | --- |
 | `400` | 地址非法、索引缺失或校验失败、入口不在预览中、参数格式错误 |
-| `404` | 预览 token 不存在或已过期 |
-| `413` | 索引、入口、信息文件或单仓库插件总量超过上限 |
+| `404` | 预览凭据无效，需重新预览 |
 | `502` | 拉取仓库失败 |
 | `503` | 服务器未安装 git |
 
-预览缓存有效期为 10 分钟，最多保留 8 个仓库；token 在有效期内可重复使用。请求体上限与其它 JSON 接口一致。
+候选列表仅保存在页面内存中。安装时服务端按凭据重新拉取预览时的提交，只保存选中的入口。服务重启后需重新预览。
 
 ## 导航数据
 
@@ -200,7 +199,7 @@
 | --- | --- | --- |
 | GET | `/api/icons/proxy?url=<encoded>` | 抓取远程图标并缓存，返回图片字节 |
 
-约束：仅允许 `http`、`https`；超时 8s；单图上限 512KB；缓存于数据目录；拒绝云元数据地址。
+仅允许 `http`、`https`；每跳等待响应头超时为 8 秒。逐跳校验目标地址，拒绝循环和云元数据地址；完整图标可缓存至数据目录。
 
 ## 服务端配置项
 
@@ -212,7 +211,7 @@
 | `STATIC_DIR` | `./dist/web` | 前端静态资源目录 |
 | `STARTPAGE_PASSWORD` | 空 | 访问密码；设置后强制鉴权 |
 | `STARTPAGE_AUTH` | 空 | 设为 `off` 关闭鉴权 |
-| `STARTPAGE_TRUST_PROXY` | 空 | 设为 `1` 时信任 `X-Forwarded-For` |
+| `STARTPAGE_TRUST_PROXY` | 空 | 设为 `1` 时信任 `X-Forwarded-Proto` |
 
 数据目录结构：
 
