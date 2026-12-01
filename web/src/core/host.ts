@@ -251,6 +251,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         data: { ...entry.data },
       };
       if (manifest?.settings) view.schema = manifest.settings;
+      if (plugin?.backend) view.backend = true;
       entries.push(view);
     }
     return { pluginOrder: [...settings.pluginOrder], entries };
@@ -306,6 +307,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     if (info?.description) view.description = info.description;
     else if (manifest?.description) view.description = manifest.description;
     if (entry.entry) view.entry = entry.entry;
+    if (entry.backend) view.backend = entry.backend;
     if (manifest?.workArea) view.workArea = manifest.workArea;
     if (runtime?.error) view.error = { ...runtime.error };
     return view;
@@ -615,7 +617,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   async reload(pluginId: string): Promise<void> {
     const entry = this.requireEntry(pluginId);
-    this.loader.invalidate(entry.entry);
+    if (entry.backend && this.api.reloadBackend) await this.request(() => this.api.reloadBackend!(pluginId));
+    if (entry.entry) this.loader.invalidate(entry.entry);
     await this.removeRuntime(pluginId, 'reload');
     this.notify();
     if (this.started) await this.syncRuntimes();
@@ -725,8 +728,10 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       for (const item of response.plugins) {
         const candidate = candidates.get(item.entryPath);
         try {
-          const loaded = await this.loader.load(item.entry, { force: true });
-          const manifest = loaded.manifest;
+          const manifest: PluginManifest = item.entry
+            ? (await this.loader.load(item.entry, { force: true })).manifest
+            : { id: item.id, name: item.info?.name ?? candidate?.info.name ?? item.id,
+                version: item.info?.version ?? candidate?.info.version ?? '1.0.0', identifiers: [] };
           const expectedId = candidate?.id ?? item.id;
           if (manifest.id !== expectedId) {
             errors.push(
@@ -757,7 +762,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
             id: manifest.id,
             enabled: existing?.enabled ?? true,
             source: origin.source,
-            entry: item.entry,
+            ...(item.entry ? { entry: item.entry } : {}),
+            ...(item.backend ? { backend: item.backend } : {}),
             manifest,
             ...(info ? { info } : {}),
             origin,
@@ -860,8 +866,10 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         if (!item) {
           return { ok: false, id: pluginId, fromVersion, error: '仓库未返回插件入口' };
         }
-        const loaded = await this.loader.load(item.entry, { force: true });
-        const manifest = loaded.manifest;
+        const manifest: PluginManifest = item.entry
+          ? (await this.loader.load(item.entry, { force: true })).manifest
+          : { id: item.id, name: item.info?.name ?? target.info.name ?? item.id,
+              version: item.info?.version ?? target.info.version ?? '1.0.0', identifiers: [] };
         if (manifest.id !== entry.id) {
           return {
             ok: false,
@@ -880,7 +888,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
           id: entry.id,
           enabled: entry.enabled,
           source,
-          entry: item.entry,
+          ...(item.entry ? { entry: item.entry } : {}),
+          ...(item.backend ? { backend: item.backend } : {}),
           manifest,
           ...(info ? { info } : {}),
           origin: {
@@ -952,6 +961,17 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.broadcastSettingsChange();
     const runtime = this.runtimes.get(pluginId);
     if (runtime?.state === 'ready') await runtime.update(this.orderOf(pluginId));
+    this.notify();
+  }
+
+  async getBackendConfig(pluginId: string): Promise<PluginConfig> {
+    if (!this.api.getBackendConfig) throw new Error('当前 API 不支持后端配置');
+    return this.request(() => this.api.getBackendConfig!(pluginId));
+  }
+
+  async setBackendConfig(pluginId: string, config: PluginConfig): Promise<void> {
+    if (!this.api.putBackendConfig) throw new Error('当前 API 不支持后端配置');
+    await this.request(() => this.api.putBackendConfig!(pluginId, config));
     this.notify();
   }
 
@@ -1394,7 +1414,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       const candidates = this.auth.loginPlugins ?? createDefaultPlugins().filter(entry => this.identifiersFor(entry).includes('login'));
       return candidates.filter(entry => shouldLoadPlugin(entry, this.safeMode)).slice(-1);
     }
-    return (this.serverState?.plugins ?? []).filter(entry => shouldLoadPlugin(entry, this.safeMode) &&
+    return (this.serverState?.plugins ?? []).filter(entry => entry.entry && shouldLoadPlugin(entry, this.safeMode) &&
       !this.identifiersFor(entry).includes('login'));
   }
 
@@ -1539,4 +1559,3 @@ export function createHostFromBrowser(options: {
   api.setUnauthorizedHandler(() => host.handleUnauthorized());
   return host;
 }
-

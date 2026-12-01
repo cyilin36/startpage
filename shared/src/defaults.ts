@@ -135,6 +135,7 @@ export function normalizePlugins(raw: unknown): PluginEntry[] {
       typeof item.entry === 'string' && item.entry.trim()
         ? item.entry.trim()
         : builtin?.entry;
+    const backend = typeof item.backend === 'string' && item.backend.trim() ? item.backend.trim() : undefined;
     const manifest = normalizeManifest(item.manifest);
     const info = normalizePluginInfo(item.info, id);
     const origin = normalizePluginOrigin(item.origin);
@@ -143,6 +144,7 @@ export function normalizePlugins(raw: unknown): PluginEntry[] {
       enabled,
       source,
       ...(entry ? { entry } : {}),
+      ...(backend ? { backend } : {}),
       ...(manifest ? { manifest } : {}),
       ...(info ? { info } : {}),
       ...(origin ? { origin } : {}),
@@ -231,7 +233,7 @@ export function normalizeSettingsData(
   }
   settings.pluginOrder = ordered;
 
-  // 设置项只为「有设置」的插件建立：声明了设置契约、挂载 data.settings 权限，
+  // 设置项只为「有设置」的插件建立：带后端入口、声明设置契约、挂载 data.settings 权限，
   // 或内置基础层插件（其契约在运行时清单中，服务端持久化时可能尚无 manifest）。
   // 其余插件不生成空设置项，也不在设置页占位；已有数据始终保留。
   for (const plugin of plugins) {
@@ -239,6 +241,7 @@ export function normalizeSettingsData(
     const hasData = Boolean(stored) && Object.keys(stored.data).length > 0;
     const declaresSettings =
       isBaseLayerPlugin(plugin.id) ||
+      Boolean(plugin.backend) ||
       Boolean(plugin.manifest?.settings) ||
       Boolean(plugin.manifest?.permissions?.includes(DATA_SETTINGS_PERMISSION));
     if (!hasData && !declaresSettings) {

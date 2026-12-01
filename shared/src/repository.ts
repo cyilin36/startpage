@@ -43,7 +43,7 @@ export function isSafeRepositoryPath(
 ): value is string {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 255) return false;
+  if (!trimmed) return false;
   if (trimmed.startsWith('/') || trimmed.includes('\\')) return false;
   if (trimmed.includes('?') || trimmed.includes('#') || trimmed.includes('\0')) return false;
   const segments = trimmed.split('/');
@@ -270,14 +270,15 @@ export function validateRepositoryIndex(
       }
       seenIds.add(id);
       const entry = typeof item.entry === 'string' ? item.entry.trim() : '';
-      if (!isSafeRepositoryPath(entry, ['.js', '.mjs'])) {
-        errors.push(`${path}.entry 必须是仓库内的 .js/.mjs 相对路径`);
-      } else if (seenEntries.has(entry)) {
-        errors.push(`${path}.entry 重复：${entry}`);
-      }
-      seenEntries.add(entry);
+      const backend = typeof item.backend === 'string' ? item.backend.trim() : '';
+      if (!entry && !backend) errors.push(`${path} 至少需要 entry 或 backend`);
+      if (entry && !isSafeRepositoryPath(entry, ['.js', '.mjs'])) errors.push(`${path}.entry 必须是仓库内的 .js/.mjs 相对路径`);
+      if (backend && !isSafeRepositoryPath(backend, ['.js', '.mjs'])) errors.push(`${path}.backend 必须是仓库内的 .js/.mjs 相对路径`);
+      const key = entry || backend;
+      if (seenEntries.has(key)) errors.push(`${path} 入口重复：${key}`);
+      seenEntries.add(key);
 
-      const entryItem: RepositoryIndexItem = { id, entry };
+      const entryItem: RepositoryIndexItem = { id, ...(entry ? { entry } : {}), ...(backend ? { backend } : {}) };
       const itemName = readText(item, 'name', errors, path, 64);
       const descriptionValue = readText(item, 'description', errors, path, 500);
       const version = readText(item, 'version', errors, path, 32);

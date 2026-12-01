@@ -549,6 +549,34 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       main.appendChild(renderOrphan(entry));
       return;
     }
+    if (entry.backend) {
+      const section = el('fieldset', 'sp-settings-section');
+      section.appendChild(el('legend', 'sp-settings-section-title', '后端配置'));
+      section.appendChild(el('p', 'sp-settings-section-desc', '仅登录后读取，保存在服务端独立文件中，不包含在页面状态或配置导出中。填写 JSON 对象。'));
+      const editor = el('textarea', 'sp-input') as HTMLTextAreaElement;
+      editor.rows = 10;
+      editor.spellcheck = false;
+      editor.setAttribute('aria-label', `${entry.name} 后端配置 JSON`);
+      const status = el('span', 'sp-muted');
+      const save = el('button', 'sp-btn sp-btn-primary', '保存后端配置');
+      save.type = 'button';
+      save.addEventListener('click', () => {
+        let config: unknown;
+        try { config = JSON.parse(editor.value); }
+        catch { status.textContent = 'JSON 格式错误'; return; }
+        if (!config || typeof config !== 'object' || Array.isArray(config)) { status.textContent = '请输入 JSON 对象'; return; }
+        setBusy(save, true, '保存中…');
+        void host.setBackendConfig(entry.pluginId, config as PluginConfig)
+          .then(() => { status.textContent = '后端配置已保存'; ctx.toast('后端配置已保存', 'success'); })
+          .catch(error => { status.textContent = `保存失败：${messageOf(error)}`; })
+          .finally(() => setBusy(save, false));
+      });
+      section.append(editor, save, status);
+      main.appendChild(section);
+      void host.getBackendConfig(entry.pluginId).then(config => {
+        if (main.dataset.settingsId === entry.pluginId) editor.value = JSON.stringify(config, null, 2);
+      }).catch(error => { status.textContent = `读取后端配置失败：${messageOf(error)}`; });
+    }
     if (!entry.schema) return;
 
     const status = el('span', 'sp-muted');
@@ -651,7 +679,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
   }
 
   function render(state: HostState): void {
-    const entries = (state.settings?.entries ?? []).filter(entry => entry.schema || !entry.exists);
+    const entries = (state.settings?.entries ?? []).filter(entry => entry.schema || entry.backend || !entry.exists);
     nav.replaceChildren();
     main.replaceChildren();
     if (entries.length === 0) {

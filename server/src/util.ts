@@ -41,12 +41,13 @@ export function cloneJson<T>(value: T): T {
 export async function writeFileAtomic(
   filePath: string,
   data: string | Uint8Array | AsyncIterable<Uint8Array>,
+  mode?: number,
 ): Promise<void> {
   const dir = path.dirname(filePath);
   await mkdir(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomHex(4)}.tmp`);
   try {
-    const handle = await open(tmp, 'w');
+    const handle = await open(tmp, 'w', mode);
     try {
       await handle.writeFile(data);
       await handle.sync();

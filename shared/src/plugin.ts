@@ -16,6 +16,8 @@ import type {
   ThemeName,
 } from './types';
 import type { SettingsStyleResult } from './settings-style';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { PluginStorageDocument } from './types';
 
 /** 由核心仅为当前登录插件处理，不向普通总线订阅者分发。 */
 export const LOGIN_SUBMIT_EVENT = 'auth:login';
@@ -117,6 +119,10 @@ export interface PluginContext {
   readonly config: Readonly<PluginConfig>;
   /** 合并写入插件私有配置；变更后触发 `update`。 */
   setConfig(patch: PluginConfig): Promise<void>;
+  /** 调用本插件服务端注册的鉴权 API。 */
+  readonly backend: {
+    request(route: string, init?: RequestInit): Promise<Response>;
+  };
   readonly data: {
     readonly nav: NavDataAccess;
     readonly settings: SettingsDataAccess;
@@ -152,3 +158,30 @@ export interface PluginModule {
 
 /** 插件卸载原因，便于插件区分重载与移除。 */
 export type PluginUnmountReason = 'disable' | 'uninstall' | 'reload' | 'shutdown' | 'error';
+
+/** Trusted server-side plugin API. Node built-ins and installed packages are available normally. */
+export type BackendHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void | Promise<void>;
+
+export interface BackendPluginContext {
+  readonly pluginId: string;
+  readonly manifest: PluginManifest;
+  /** Private server-side configuration; never included in browser state/export. */
+  readonly config: Readonly<PluginConfig>;
+  /** Browser settings snapshot for the same plugin. */
+  readonly frontendConfig: Readonly<PluginConfig>;
+  setConfig(patch: PluginConfig): Promise<void>;
+  readonly storage: {
+    read(): Promise<PluginStorageDocument | null>;
+    write(data: PluginConfig): Promise<PluginStorageDocument>;
+  };
+  /** Register a route beneath /api/plugins/<id>/backend/, after normal authentication. */
+  route(method: string, route: string, handler: BackendHandler): () => void;
+  onCleanup(fn: () => void | Promise<void>): void;
+  log(...args: unknown[]): void;
+}
+
+export interface BackendPluginModule {
+  manifest: PluginManifest;
+  mount(ctx: BackendPluginContext): void | Promise<void>;
+  unmount?(): void | Promise<void>;
+}

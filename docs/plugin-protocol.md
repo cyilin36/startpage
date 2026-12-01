@@ -4,7 +4,7 @@
 
 ## 1. 形态与装载
 
-插件为**单文件自包含 ES 模块**。构建产物位于 `/plugins/<id>.js`，不依赖相对路径的二次加载。
+浏览器入口为**单文件自包含 ES 模块**。构建产物位于 `/plugins/<id>.js`，不依赖相对路径的二次加载。插件也可以只有后端入口，或同时提供浏览器和后端入口；两端使用同一个插件 ID 与启停开关。
 
 模块必须默认导出一个对象：
 
@@ -34,6 +34,30 @@ export default plugin;
 
 核心装载流程：`fetch(entry)` 取回源码 → 生成同源 Blob URL → `import()` → 校验默认导出的 `manifest`。
 因此插件源码中不得再次引用相对路径模块（构建时已打包）；远程依赖只能通过 `fetch` 自行获取。
+
+后端入口是 Node ESM 模块，服务端直接 `import()`，可使用 Node 内置模块、文件系统、网络及运行环境已安装的包，没有能力白名单或沙箱。服务端入口放在私有数据目录，不通过静态资源路由提供。仓库安装会保留整个仓库目录结构，支持相对模块导入；本地 `plugins/<id>/src/backend.ts` 由 `npm run build:plugins` 构建到 `dist/backend-plugins/<id>.mjs`，可将该文件路径作为插件条目的 `backend` 值。浏览器入口仍使用 `entry`，仅后端插件省略 `entry` 即可。
+
+```ts
+import type { BackendPluginModule } from '@shared';
+import { readFile } from 'node:fs/promises';
+
+const backend: BackendPluginModule = {
+  manifest: { id: 'my-plugin', name: '示例', version: '1.0.0', identifiers: [] },
+  async mount(ctx) {
+    ctx.route('GET', 'message', async (_req, res) => {
+      const message = await readFile(String(ctx.config.file), 'utf8');
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ message }));
+    });
+    ctx.onCleanup(() => { /* 清理定时器、连接等 */ });
+  },
+};
+export default backend;
+```
+
+后端路由位于 `/api/plugins/<id>/backend/<route>`，沿用原有登录鉴权。前端同 ID 插件可调用 `await ctx.backend.request('message')`，返回标准 `Response`。后端配置通过「设置 → 插件设置」中的独立 JSON 编辑器保存到 `data/backend-config/<id>.json`；`ctx.config` 读取该私有配置，`ctx.frontendConfig` 读取原有前端设置快照。两份配置独立。后端私有配置只在鉴权后的 `/api/plugins/<id>/backend-config` 读取或修改，不写入 `/api/bootstrap`、`/api/state` 或普通配置导出。卸载、恢复默认会删除私有配置；同 ID 插件来源或后端入口变更时，旧配置不会向新插件生效。
+
+后端 `mount(ctx)` 在启用时运行，禁用、卸载或服务关闭时调用 `unmount()` 与 `onCleanup()`。前端设置或后端配置变更会先卸载再挂载后端实例。管理页「重启」也重建实例；更新仓库代码请使用「更新」，它会安装新的私有代码快照。后端插件作者应在卸载钩子中释放所有副作用。服务端入口在受信任的 Node 进程中执行，安装仓库后端代码即授予其与服务端进程相同的能力。
 
 ## 2. 清单（Manifest）
 

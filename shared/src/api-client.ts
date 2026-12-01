@@ -50,6 +50,9 @@ export interface StartpageApi {
   ): Promise<ServerState>;
   deletePlugin(id: string): Promise<ServerState>;
   putPluginConfig(id: string, config: PluginConfig): Promise<ServerState>;
+  getBackendConfig?(id: string): Promise<PluginConfig>;
+  putBackendConfig?(id: string, config: PluginConfig): Promise<void>;
+  reloadBackend?(id: string): Promise<void>;
   patchPluginSettings(id: string, patch: { enabled: boolean }): Promise<ServerState>;
   deletePluginSettings(id: string): Promise<ServerState>;
   /** 读取插件私有数据（`data.storage`）；未保存过时返回空映射。 */

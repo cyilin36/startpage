@@ -30,11 +30,15 @@
 | --- | --- | --- |
 | GET | `/api/state` | 返回完整 `ServerState` |
 | PUT | `/api/plugins` | `{ plugins }` 整体替换有序插件列表 → `ServerState` |
-| PATCH | `/api/plugins/:id` | `{ enabled?, entry?, manifest? }` → `ServerState` |
+| PATCH | `/api/plugins/:id` | `{ enabled?, entry?, backend?, manifest? }` → `ServerState` |
 | DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
 | PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件设置数据（`pluginSettings[id].data`，可含 `file` 字段的 data URL，不设体积配额） |
 | GET | `/api/plugins/:id/storage` | 读取插件私有数据：`{ ok, data, updatedAt? }`；未保存过时 `data` 为 `{}` |
 | PUT | `/api/plugins/:id/storage` | `{ data }` 整体写入插件私有数据（不设体积配额）→ `{ ok, updatedAt }` |
+| GET | `/api/plugins/:id/backend-config` | 读取后端私有配置与运行状态；需登录，不在 `ServerState` 中 |
+| PUT | `/api/plugins/:id/backend-config` | `{ config }` 整体替换后端私有配置并重启后端实例 |
+| POST | `/api/plugins/:id/backend-reload` | 重启后端实例；仓库代码更新用插件「更新」操作 |
+| 任意注册方法 | `/api/plugins/:id/backend/*` | 后端插件注册的鉴权路由，直接交给 Node 请求处理函数 |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
 | POST | `/api/plugins/repository/preview` | `{ source }` 临时拉取 git 仓库，返回 `{ ok, token, repository, plugins }` 后不保留副本 |
 | POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
@@ -67,11 +71,11 @@
 - `builtin`：内置插件，入口由内置注册表解析为 `/plugins/<id>.js`。
 - `/plugins/xxx.js` 形式的同源相对路径：由静态托管直接分发。
 - `http(s)://…` 单文件插件地址：安装时由服务端抓取并镜像，`entry` 指向 `/api/plugins/assets/<hash>.js`。
-- git 仓库地址：按仓库索引安装，入口保存为本地插件资源，`entry` 指向 `/api/plugins/assets/<hash>.js`，来源记录在 `origin`。
+- git 仓库地址：按仓库索引安装；浏览器 `entry` 保存为同源资源，后端 `backend` 保存为私有服务端目录文件，来源记录在 `origin`。
 
-`PUT /api/plugins` 接受并持久化以下插件条目的完整字段；`PATCH /api/plugins/:id` 只支持修改 `enabled`、`entry`、`manifest`。
+`PUT /api/plugins` 接受并持久化以下插件条目的完整字段；`PATCH /api/plugins/:id` 支持修改 `enabled`、`entry`、`backend`、`manifest`。`entry` 与 `backend` 至少使用一个；历史缺失入口占位仍可保留。
 
-插件条目除 `id`、`enabled`、`source`、`entry` 外还保存：
+插件条目除 `id`、`enabled`、`source`、可选的 `entry` 和 `backend` 外还保存：
 
 - `manifest`：安装时的清单快照。
 - `info`：合并后的展示信息 `PluginInfo`（仓库索引 > 信息文件 > 清单）。

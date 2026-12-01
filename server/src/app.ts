@@ -61,6 +61,7 @@ import { proxyIcon } from './icons';
 import { isRemoteHttpSource, isSafeSameOriginEntry, mirrorPlugin } from './mirror';
 import { RepositoryManager } from './repository';
 import { DataStore } from './store';
+import { BackendPlugins } from './backend-plugins';
 import { StaticHandler } from './static';
 import type { EmbeddedAssets } from './types';
 import { randomHex, sha256Hex } from './util';
@@ -71,10 +72,14 @@ const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
 const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
 const PLUGIN_ITEM_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const SETTINGS_PLUGIN_ROUTE = /^\/api\/settings\/plugins\/([^/]+)$/;
+const BACKEND_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/backend-config$/;
+const BACKEND_RELOAD_ROUTE = /^\/api\/plugins\/([^/]+)\/backend-reload$/;
+const BACKEND_ROUTE = /^\/api\/plugins\/([^/]+)\/backend\/(.*)$/;
 
 interface AppDependencies {
   options: AppOptions;
   store: DataStore;
+  backend: BackendPlugins;
   auth: AuthManager;
   staticAssets: StaticHandler;
   repository: RepositoryManager;
@@ -160,6 +165,7 @@ function validatePluginsInput(raw: unknown): PluginEntry[] {
     if (item.entry !== undefined && !isSafeSameOriginEntry(item.entry)) {
       errors.push(`plugins[${index}].entry 必须是同源相对路径`);
     }
+    if (item.backend !== undefined && (typeof item.backend !== 'string' || !item.backend.trim())) errors.push(`plugins[${index}].backend 必须是非空文件路径`);
     if (item.manifest !== undefined) {
       const check = validateManifest(item.manifest);
       if (!check.ok) {
@@ -186,6 +192,10 @@ function patchPluginEntry(entry: PluginEntry, body: Record<string, unknown>): Pl
       throw new HttpError(400, 'entry 必须是同源相对路径');
     }
     next.entry = body.entry;
+  }
+  if ('backend' in body) {
+    if (typeof body.backend !== 'string' || !body.backend.trim()) throw new HttpError(400, 'backend 必须是非空文件路径');
+    next.backend = body.backend;
   }
   if ('manifest' in body) {
     const check = validateManifest(body.manifest);
@@ -221,7 +231,8 @@ function compareVersions(a: string | undefined, b: string | undefined): number {
 interface RepositoryInstallPluginItem {
   id: string;
   entryPath: string;
-  entry: string;
+  entry?: string;
+  backend?: string;
   info?: PluginInfo;
 }
 
@@ -297,10 +308,12 @@ async function applyImport(
         const restored = await deps.repository.withRepository(repoSource, async (repository, plugins) => {
           const target = plugins.find(item => item.id === entry.id && (!origin.path || item.entryPath === origin.path));
           if (!target) throw new Error('仓库中未找到该插件');
-          const asset = await deps.store.savePluginAssetStream(createReadStream(target.file));
+          const asset = target.file ? await deps.store.savePluginAssetStream(createReadStream(target.file)) : undefined;
+          const backend = target.backendPath ? await deps.store.saveBackendPluginTree(target.repositoryRoot, target.backendPath, `${origin.repo}:${repository.commit}:${target.backendPath}`) : undefined;
           return {
-            ...importedEntry(entry, asset.entry),
-            entry: asset.entry,
+            ...importedEntry(entry, asset?.entry),
+            ...(asset ? { entry: asset.entry } : {}),
+            ...(backend ? { backend } : {}),
             ...(Object.keys(target.info).length ? { info: target.info } : {}),
             origin: { ...origin, commit: repository.commit },
           };
@@ -561,6 +574,43 @@ async function routeRequest(
     return;
   }
 
+  const backendConfigMatch = BACKEND_CONFIG_ROUTE.exec(pathname);
+  if (backendConfigMatch) {
+    await deps.backend.sync();
+    const id = requirePluginId(backendConfigMatch[1] ?? '');
+    const entry = store.getState().plugins.find(plugin => plugin.id === id);
+    if (!entry?.backend) throw new HttpError(404, '后端插件不存在');
+    if (method === 'GET') {
+      sendJson(res, 200, { ok: true, config: await store.readBackendConfig(id), runtime: deps.backend.status(id) });
+      return;
+    }
+    if (method === 'PUT') {
+      const body = await readJsonBody(req);
+      if (!isPlainObject(body) || !isPlainObject(body.config)) throw new HttpError(400, 'config 必须是对象');
+      await store.writeBackendConfig(id, body.config);
+      await deps.backend.sync();
+      sendJson(res, 200, { ok: true, runtime: deps.backend.status(id) });
+      return;
+    }
+    methodNotAllowed(['GET', 'PUT']);
+  }
+  const backendReloadMatch = BACKEND_RELOAD_ROUTE.exec(pathname);
+  if (backendReloadMatch) {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const id = requirePluginId(backendReloadMatch[1] ?? '');
+    if (!store.getState().plugins.some(plugin => plugin.id === id && plugin.backend)) throw new HttpError(404, '后端插件不存在');
+    await deps.backend.reload(id);
+    sendJson(res, 200, { ok: true, runtime: deps.backend.status(id) });
+    return;
+  }
+  const backendMatch = BACKEND_ROUTE.exec(pathname);
+  if (backendMatch) {
+    await deps.backend.sync();
+    const id = requirePluginId(backendMatch[1] ?? '');
+    if (!await deps.backend.handle(id, req, res, url, backendMatch[2] ?? '')) throw new HttpError(404, '插件接口不存在');
+    return;
+  }
+
   if (pathname === '/api/plugins/mirror') {
     if (method !== 'POST') methodNotAllowed(['POST']);
     const body = await readJsonBody(req);
@@ -623,11 +673,13 @@ async function routeRequest(
     const plugins = await deps.repository.resolve(body.token, body.plugins, async resolution => {
       const installed: RepositoryInstallPluginItem[] = [];
       for (const plugin of resolution.plugins) {
-        const asset = await store.savePluginAssetStream(createReadStream(plugin.file));
+        const asset = plugin.file ? await store.savePluginAssetStream(createReadStream(plugin.file)) : undefined;
+        const backend = plugin.backendPath ? await store.saveBackendPluginTree(plugin.repositoryRoot, plugin.backendPath, `${resolution.repository.url}:${resolution.repository.commit}:${plugin.backendPath}`) : undefined;
         installed.push({
           id: plugin.id,
           entryPath: plugin.entryPath,
-          entry: asset.entry,
+          ...(asset ? { entry: asset.entry } : {}),
+          ...(backend ? { backend } : {}),
           ...(Object.keys(plugin.info).length > 0 ? { info: plugin.info } : {}),
         });
       }
@@ -724,6 +776,7 @@ async function routeRequest(
         delete draft.settings.pluginSettings[id];
       });
       await store.deletePluginStorage(id);
+      await store.deleteBackendConfig(id);
       sendJson(res, 200, state);
       return;
     }
@@ -871,7 +924,9 @@ async function routeRequest(
     const state = await store.updateState(() => createDefaultState(options.version));
     const retained = new Set(state.plugins.map((plugin) => plugin.id));
     const removedIds = before.plugins.map(plugin => plugin.id).filter(id => !retained.has(id));
-    const results = await Promise.allSettled(removedIds.map(id => store.deletePluginStorage(id)));
+    const results = await Promise.allSettled(removedIds.map(async id => {
+      await Promise.all([store.deletePluginStorage(id), store.deleteBackendConfig(id)]);
+    }));
     const failed = removedIds.filter((_, index) => results[index].status === 'rejected');
     if (failed.length) {
       throw new HttpError(500, `设置已恢复默认，但以下插件的私有数据未能清除：${failed.join('、')}。请刷新页面并检查数据目录。`);
@@ -911,6 +966,8 @@ function createRequestHandler(deps: AppDependencies): http.RequestListener {
 export function createApp(overrides: Partial<AppOptions> = {}): App {
   const options = resolveAppOptions(overrides);
   const store = new DataStore(options.dataDir, options.version, options.now);
+  const backend = new BackendPlugins(store);
+  store.onStateChange = () => { void backend.sync(); };
   const auth = new AuthManager(store, options);
   const staticAssets = new StaticHandler(options.staticDir, options.embeddedAssets);
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -918,12 +975,13 @@ export function createApp(overrides: Partial<AppOptions> = {}): App {
     dataDir: options.dataDir,
     ...(options.gitRunner ? { runner: options.gitRunner } : {}),
   });
-  const ready = store.init();
+  const ready = store.init().then(() => backend.sync());
   // 避免未等待 ready 时出现 unhandled rejection；请求与 startServer 会各自报告。
   ready.catch(() => undefined);
   const deps: AppDependencies = {
     options,
     store,
+    backend,
     auth,
     navPreviewSalt: randomHex(16),
     staticAssets,
@@ -938,7 +996,7 @@ export function createApp(overrides: Partial<AppOptions> = {}): App {
     options,
     store,
     auth,
-    close: async () => undefined,
+    close: () => backend.close(),
   };
 }
 
@@ -979,7 +1037,7 @@ export async function startServer(overrides: Partial<AppOptions> = {}): Promise<
         server.close((error) => {
           clearTimeout(timer);
           if (error) reject(error);
-          else resolve();
+          else void app.close().then(resolve, reject);
         });
       }),
   };

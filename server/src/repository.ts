@@ -38,12 +38,15 @@ const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export interface RepositoryPluginSummary {
   id: string;
   entryPath: string;
+  backendPath?: string;
   info: PluginInfo;
 }
 
 /** 仅在 consume 回调内有效的仓库入口文件。 */
 export interface RepositoryPluginFile extends RepositoryPluginSummary {
-  file: string;
+  file?: string;
+  backendFile?: string;
+  repositoryRoot: string;
 }
 
 /** 预览结果：安装时以签名令牌指定同一提交。 */
@@ -291,7 +294,7 @@ export class RepositoryManager {
     return this.withRepository(source, async (repository, files) => {
       const payload = Buffer.from(JSON.stringify({ source: source.trim(), commit: repository.commit })).toString('base64url');
       const token = `${payload}.${this.signature(payload)}`;
-      return { token, repository, plugins: files.map(({ id, entryPath, info }) => ({ id, entryPath, info })) };
+      return { token, repository, plugins: files.map(({ id, entryPath, backendPath, info }) => ({ id, entryPath, backendPath, info })) };
     });
   }
 
@@ -422,21 +425,18 @@ export class RepositoryManager {
 
     const plugins: RepositoryPluginFile[] = [];
     for (const item of index.plugins) {
-      if (!isSafeRepositoryPath(item.entry, ['.js', '.mjs'])) {
-        throw new HttpError(400, `仓库索引中的入口路径不合法：${item.entry}`);
-      }
-      const entryFile = await this.resolveRepoPath(rootReal, item.entry);
-      if (!entryFile) {
-        throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
-      }
-      const entryStat = await stat(entryFile).catch(() => undefined);
-      if (!entryStat?.isFile()) {
-        throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
-      }
+      const entryPath = item.entry ?? item.backend!;
+      const entryFile = item.entry ? await this.resolveRepoPath(rootReal, item.entry) : undefined;
+      const backendFile = item.backend ? await this.resolveRepoPath(rootReal, item.backend) : undefined;
+      if (item.entry && (!entryFile || !(await stat(entryFile).catch(() => undefined))?.isFile())) throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
+      if (item.backend && (!backendFile || !(await stat(backendFile).catch(() => undefined))?.isFile())) throw new HttpError(400, `仓库索引中的服务端入口文件不存在：${item.backend}`);
       plugins.push({
         id: item.id,
-        entryPath: item.entry,
-        file: entryFile,
+        entryPath,
+        ...(item.backend ? { backendPath: item.backend } : {}),
+        ...(entryFile ? { file: entryFile } : {}),
+        ...(backendFile ? { backendFile } : {}),
+        repositoryRoot: rootReal,
         info: await this.readPluginInfo(rootReal, item),
       });
     }
@@ -474,7 +474,7 @@ export class RepositoryManager {
     rootReal: string,
     item: RepositoryIndexItem,
   ): Promise<PluginInfo> {
-    const infoPath = item.info ?? defaultInfoPath(item.entry);
+    const infoPath = item.info ?? defaultInfoPath(item.entry ?? item.backend!);
     const sidecar = await this.readInfoFile(rootReal, infoPath, item.id);
     return mergePluginInfo(sidecar, indexItemInfo(item)) ?? {};
   }

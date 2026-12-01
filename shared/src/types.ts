@@ -262,6 +262,8 @@ export interface PluginEntry {
   source: PluginSource;
   /** 核心解析后的同源入口地址，如 `/plugins/builtin-home.js`。 */
   entry?: string;
+  /** 服务端入口：本机文件路径或私有仓库资源。绝不作为静态资源提供。 */
+  backend?: string;
   /** 清单快照：安装时缓存，保证插件缺失时仍可展示占位。 */
   manifest?: PluginManifest;
   /** 展示信息快照：来自仓库索引、插件信息文件或清单。 */
@@ -290,6 +292,7 @@ export interface PluginRuntimeView {
   order: number;
   source: PluginSource;
   entry?: string;
+  backend?: string;
   identifiers: string[];
   /** 已挂载的权限列表（如 `data.nav`）。 */
   permissions: string[];
@@ -502,6 +505,7 @@ export interface PluginSettingsEntryView {
   data: PluginConfig;
   /** 插件声明的设置契约；未声明时为 undefined。 */
   schema?: PluginSettingsSchema;
+  backend?: boolean;
 }
 
 /** 设置数据的展示视图。 */
@@ -564,7 +568,9 @@ export interface RepositoryIndexItem {
   /** 插件 ID，必须与插件清单一致。 */
   id: string;
   /** 入口文件相对路径（`.js`/`.mjs`）。 */
-  entry: string;
+  entry?: string;
+  /** 服务端 Node ESM 入口。可单独使用或与浏览器入口并存。 */
+  backend?: string;
   /** 展示信息，优先于插件信息文件。 */
   name?: string;
   description?: string;
@@ -606,6 +612,7 @@ export interface RepositoryCandidate {
   id: string;
   /** 仓库内入口文件相对路径。 */
   entryPath: string;
+  backendPath?: string;
   /** 合并后的展示信息（仓库索引 > 信息文件）。 */
   info: PluginInfo;
   /** 是否已安装同 ID 插件。 */

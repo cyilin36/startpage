@@ -31,6 +31,9 @@ export const API_ROUTES = {
   plugins: '/api/plugins',
   plugin: (id: string) => `/api/plugins/${encodeURIComponent(id)}`,
   pluginConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/config`,
+  backendConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/backend-config`,
+  backendReload: (id: string) => `/api/plugins/${encodeURIComponent(id)}/backend-reload`,
+  backendRoute: (id: string, route: string) => `/api/plugins/${encodeURIComponent(id)}/backend/${route.replace(/^\/+/, '')}`,
   pluginStorage: (id: string) => `/api/plugins/${encodeURIComponent(id)}/storage`,
   pluginMirror: '/api/plugins/mirror',
   pluginRepositoryPreview: '/api/plugins/repository/preview',
@@ -150,7 +153,8 @@ export interface RepositoryInstallRequest {
 export interface RepositoryInstallPlugin {
   id: string;
   entryPath: string;
-  entry: string;
+  entry?: string;
+  backend?: string;
   info?: PluginInfo;
 }
 

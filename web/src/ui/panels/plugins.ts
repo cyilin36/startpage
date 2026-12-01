@@ -1,5 +1,5 @@
 /**
- * 插件管理面板：有序列表、排序（按钮 + 拖动）、启用开关、重载、卸载、安装与内置插件库。
+ * 插件管理面板：有序列表、排序（按钮 + 拖动）、启用开关、重启、卸载、安装与内置插件库。
  *
  * 列表按插件 ID 做键控增量更新：状态订阅触发刷新时复用已有行元素，
  * 避免整页重建导致焦点与输入状态丢失。
@@ -265,12 +265,12 @@ export function createPluginsPanel(ctx: UiContext): Panel {
 
   async function runReload(plugin: PluginRuntimeView): Promise<void> {
     const name = plugin.name || plugin.id;
-    setStatus(`正在重新加载「${name}」…`, 'info');
+    setStatus(`正在重启「${name}」…`, 'info');
     try {
       await host.reload(plugin.id);
-      setStatus(`已重新加载「${name}」。`, 'success');
+      setStatus(`已重启「${name}」。`, 'success');
     } catch (error) {
-      setStatus(`重新加载失败：${messageOf(error)}`, 'error');
+      setStatus(`重启失败：${messageOf(error)}`, 'error');
     } finally {
       ctx.refresh();
     }
@@ -594,9 +594,10 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     update.type = 'button';
     update.dataset.action = 'update';
     update.title = '按安装来源重新拉取并更新';
-    const reload = el('button', 'sp-btn sp-btn-sm', '重载');
+    const reload = el('button', 'sp-btn sp-btn-sm', '重启');
     reload.type = 'button';
     reload.dataset.action = 'reload';
+    reload.title = '重新创建插件实例；仓库代码更新请使用「更新」';
     const uninstall = el('button', 'sp-btn sp-btn-sm sp-btn-ghost', '卸载');
     uninstall.type = 'button';
     uninstall.dataset.action = 'uninstall';
@@ -766,7 +767,8 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       chip.title = `权限挂载：${permission}`;
       row.chips.appendChild(chip);
     }
-    row.chips.hidden = plugin.identifiers.length === 0 && plugin.permissions.length === 0;
+    if (plugin.backend) row.chips.appendChild(el('span', 'sp-chip sp-chip-perm', '后端'));
+    row.chips.hidden = plugin.identifiers.length === 0 && plugin.permissions.length === 0 && !plugin.backend;
 
     row.meta.replaceChildren();
     row.meta.append(el('span', 'sp-plugin-meta-version', `v${plugin.version || '0.0.0'}`));
@@ -848,7 +850,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.update.disabled = plugin.state === 'loading' || updating.has(plugin.id);
     row.update.setAttribute('aria-label', `更新插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
-    row.reload.setAttribute('aria-label', `重新加载插件 ${plugin.name || plugin.id}`);
+    row.reload.setAttribute('aria-label', `重启插件 ${plugin.name || plugin.id}`);
     // 基础层插件固定存在，不可禁用或卸载。
     row.uninstall.hidden = plugin.baseLayer;
     row.uninstall.setAttribute('aria-label', `卸载插件 ${plugin.name || plugin.id}`);

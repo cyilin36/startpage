@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginsDir = path.join(root, 'plugins');
 const outDir = path.join(root, 'web/public/plugins');
+const backendOutDir = path.join(root, 'dist/backend-plugins');
 const sharedEntry = path.join(root, 'shared/src/index.ts');
 const watch = process.argv.includes('--watch');
 
@@ -28,18 +29,22 @@ async function discover() {
   for (const dir of dirs) {
     if (!dir.isDirectory()) continue;
     const entry = path.join(pluginsDir, dir.name, 'src/index.ts');
-    if (existsSync(entry)) entries.push({ name: dir.name, entry });
+    const backend = path.join(pluginsDir, dir.name, 'src/backend.ts');
+    if (existsSync(entry)) entries.push({ name: dir.name, entry, side: 'frontend' });
+    if (existsSync(backend)) entries.push({ name: dir.name, entry: backend, side: 'backend' });
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function optionsFor(name, entry) {
+function optionsFor(name, entry, side) {
+  const server = side === 'backend';
   return {
     entryPoints: [entry],
-    outfile: path.join(outDir, `${name}.js`),
+    outfile: server ? path.join(backendOutDir, `${name}.mjs`) : path.join(outDir, `${name}.js`),
     bundle: true,
+    ...(server ? { platform: 'node', packages: 'external' } : {}),
     format: 'esm',
-    target: 'es2022',
+    target: server ? 'node22' : 'es2022',
     minify: !watch,
     sourcemap: false,
     legalComments: 'none',
@@ -56,15 +61,15 @@ if (entries.length === 0) {
   console.warn('[plugins] 未发现插件源码：plugins/<id>/src/index.ts');
   process.exit(0);
 }
-await mkdir(outDir, { recursive: true });
+await Promise.all([mkdir(outDir, { recursive: true }), mkdir(backendOutDir, { recursive: true })]);
 
 if (watch) {
   const contexts = [];
-  for (const { name, entry } of entries) {
-    const ctx = await context(optionsFor(name, entry));
+  for (const { name, entry, side } of entries) {
+    const ctx = await context(optionsFor(name, entry, side));
     await ctx.watch();
     contexts.push(ctx);
-    console.log(`[plugins] watch ${name}`);
+    console.log(`[plugins] watch ${name} ${side}`);
   }
   const dispose = async () => {
     await Promise.all(contexts.map((ctx) => ctx.dispose()));
@@ -74,8 +79,8 @@ if (watch) {
   process.on('SIGTERM', dispose);
 } else {
   const { build } = await import('esbuild');
-  for (const { name, entry } of entries) {
-    await build(optionsFor(name, entry));
-    console.log(`[plugins] ${name} -> web/public/plugins/${name}.js`);
+  for (const { name, entry, side } of entries) {
+    await build(optionsFor(name, entry, side));
+    console.log(`[plugins] ${name} ${side} -> ${side === 'backend' ? `dist/backend-plugins/${name}.mjs` : `web/public/plugins/${name}.js`}`);
   }
 }

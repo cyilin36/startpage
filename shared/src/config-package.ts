@@ -24,6 +24,7 @@ export function buildConfigPackage(state: ServerState, now = new Date()): Global
       enabled: plugin.enabled,
       source: plugin.source,
       ...(plugin.entry ? { entry: plugin.entry } : {}),
+      ...(plugin.backend ? { backend: plugin.backend } : {}),
       ...(plugin.manifest ? { manifest: plugin.manifest } : {}),
       ...(plugin.info ? { info: plugin.info } : {}),
       ...(plugin.origin ? { origin: plugin.origin } : {}),
@@ -76,6 +77,7 @@ function normalizePluginEntries(raw: unknown, errors: string[], warnings: string
       warnings.push(`插件 ${id} 缺少来源，导入后需手动指定`);
     }
     const entry = typeof item.entry === 'string' && item.entry.trim() ? item.entry.trim() : builtin?.entry;
+    const backend = typeof item.backend === 'string' && item.backend.trim() ? item.backend.trim() : undefined;
     const manifest = normalizeManifest(item.manifest);
     const info = normalizePluginInfo(item.info, id);
     const origin = normalizePluginOrigin(item.origin);
@@ -84,6 +86,7 @@ function normalizePluginEntries(raw: unknown, errors: string[], warnings: string
       enabled: item.enabled === true,
       source: source || 'builtin',
       ...(entry ? { entry } : {}),
+      ...(backend ? { backend } : {}),
       ...(manifest ? { manifest } : {}),
       ...(info ? { info } : {}),
       ...(origin ? { origin } : {}),

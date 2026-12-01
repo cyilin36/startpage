@@ -9,7 +9,7 @@
  *   data/icons/           图标缓存 <hash>.<ext>
  *   data/plugin-storage/  插件私有持久数据 <插件 ID>.json（独立于 state.json 与设置数据）
  */
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
@@ -56,6 +56,7 @@ export class DataStore {
   private authFile: AuthFile | null = null;
   private stateQueue: Promise<void> = Promise.resolve();
   private authQueue: Promise<void> = Promise.resolve();
+  onStateChange?: () => void;
 
   constructor(dataDir: string, version: string, now: () => number = Date.now) {
     this.dataDir = dataDir;
@@ -85,6 +86,9 @@ export class DataStore {
     return path.join(this.dataDir, 'plugin-storage');
   }
 
+  get backendPluginsDir(): string { return path.join(this.dataDir, 'backend-plugins'); }
+  get backendConfigDir(): string { return path.join(this.dataDir, 'backend-config'); }
+
   /** 创建目录并载入状态与鉴权文件；幂等。 */
   async init(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true });
@@ -92,6 +96,8 @@ export class DataStore {
       mkdir(this.pluginsDir, { recursive: true }),
       mkdir(this.iconsDir, { recursive: true }),
       mkdir(this.pluginStorageDir, { recursive: true }),
+      mkdir(this.backendPluginsDir, { recursive: true }),
+      mkdir(this.backendConfigDir, { recursive: true }),
       this.settingsAssets.init(),
     ]);
     await this.enqueueState(async () => {
@@ -264,6 +270,7 @@ export class DataStore {
         throw error;
       }
       this.state = next;
+      queueMicrotask(() => this.onStateChange?.());
       if (imagesChanged) await this.pruneAssets(retainedHashes(next));
       return cloneJson(next);
     });
@@ -274,6 +281,50 @@ export class DataStore {
     const hash = sha256Hex(bytes).slice(0, 32);
     await writeFileAtomic(path.join(this.pluginsDir, `${hash}.js`), bytes);
     return { hash, entry: `/api/plugins/assets/${hash}.js`, bytes: bytes.length };
+  }
+
+  /** 保留仓库目录结构，使 Node 的相对 ESM 导入仍可解析。 */
+  async saveBackendPluginTree(root: string, relativeEntry: string, key: string): Promise<string> {
+    const hash = sha256Hex(key);
+    const destination = path.join(this.backendPluginsDir, hash);
+    const temporary = path.join(this.backendPluginsDir, `.${hash}.${randomHex(6)}.tmp`);
+    try {
+      await cp(root, temporary, { recursive: true, filter: source => path.basename(source) !== '.git' });
+      await rename(temporary, destination);
+    } catch (error) {
+      await rm(temporary, { recursive: true, force: true });
+      if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    }
+    return path.join(destination, relativeEntry);
+  }
+
+  async readBackendConfig(id: string): Promise<PluginConfig> {
+    if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
+    const file = path.join(this.backendConfigDir, `${id}.json`);
+    try {
+      const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
+      if (!isPlainObject(raw) || raw.version !== 1 || typeof raw.owner !== 'string' || !isPlainObject(raw.config)) throw new Error('后端配置文件格式无效');
+      if (raw.owner !== this.backendOwner(id)) return {};
+      return raw.config as PluginConfig;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+      throw error;
+    }
+  }
+
+  async writeBackendConfig(id: string, config: PluginConfig): Promise<void> {
+    if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
+    await writeFileAtomic(path.join(this.backendConfigDir, `${id}.json`), JSON.stringify({ version: 1, owner: this.backendOwner(id), config }, null, 2), 0o600);
+  }
+
+  private backendOwner(id: string): string {
+    const entry = this.state.plugins.find(plugin => plugin.id === id);
+    return JSON.stringify([entry?.source ?? null, entry?.backend ?? null]);
+  }
+
+  async deleteBackendConfig(id: string): Promise<void> {
+    if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
+    await rm(path.join(this.backendConfigDir, `${id}.json`), { force: true });
   }
 
   /** 完整写盘并计算摘要后再发布内容寻址的镜像入口。 */

@@ -31,7 +31,7 @@ export interface StartpageHost {
   /** 上移 / 下移一位。delta 为 +1 表示更靠后（层级更高）。 */
   move(pluginId: string, delta: -1 | 1): Promise<void>;
   setEnabled(pluginId: string, enabled: boolean): Promise<void>;
-  /** 卸载并重新装载单个插件。 */
+  /** 重启单个插件实例；仓库代码更新需使用 updatePlugin。 */
   reload(pluginId: string): Promise<void>;
   /**
    * 安装插件。source 为 `builtin:<id>` 表示添加内置插件库中的插件，
@@ -54,6 +54,8 @@ export interface StartpageHost {
 
   getPluginConfig(pluginId: string): PluginConfig;
   setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void>;
+  getBackendConfig(pluginId: string): Promise<PluginConfig>;
+  setBackendConfig(pluginId: string, config: PluginConfig): Promise<void>;
   /** 设置某项插件设置是否生效。 */
   setPluginSettingsEnabled(pluginId: string, enabled: boolean): Promise<void>;
   /** 直接写入某插件的设置数据（整体替换）。 */
