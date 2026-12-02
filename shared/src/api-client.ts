@@ -49,9 +49,8 @@ export interface StartpageApi {
     patch: { enabled?: boolean; entry?: string; manifest?: PluginManifest },
   ): Promise<ServerState>;
   deletePlugin(id: string): Promise<ServerState>;
-  putPluginConfig(id: string, config: PluginConfig): Promise<ServerState>;
-  getBackendConfig?(id: string): Promise<PluginConfig>;
-  putBackendConfig?(id: string, config: PluginConfig): Promise<void>;
+  putPluginConfig(id: string, config: PluginConfig, secrets?: PluginConfig): Promise<ServerState>;
+  getPluginSecrets?(id: string): Promise<PluginConfig>;
   reloadBackend?(id: string): Promise<void>;
   patchPluginSettings(id: string, patch: { enabled: boolean }): Promise<ServerState>;
   deletePluginSettings(id: string): Promise<ServerState>;

@@ -767,8 +767,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       chip.title = `权限挂载：${permission}`;
       row.chips.appendChild(chip);
     }
-    if (plugin.backend) row.chips.appendChild(el('span', 'sp-chip sp-chip-perm', '后端'));
-    row.chips.hidden = plugin.identifiers.length === 0 && plugin.permissions.length === 0 && !plugin.backend;
+    row.chips.hidden = plugin.identifiers.length === 0 && plugin.permissions.length === 0;
 
     row.meta.replaceChildren();
     row.meta.append(el('span', 'sp-plugin-meta-version', `v${plugin.version || '0.0.0'}`));

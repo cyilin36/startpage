@@ -165,10 +165,8 @@ export type BackendHandler = (req: IncomingMessage, res: ServerResponse, url: UR
 export interface BackendPluginContext {
   readonly pluginId: string;
   readonly manifest: PluginManifest;
-  /** Private server-side configuration; never included in browser state/export. */
+  /** Unified plugin configuration (public settings merged with server-only secret fields). */
   readonly config: Readonly<PluginConfig>;
-  /** Browser settings snapshot for the same plugin. */
-  readonly frontendConfig: Readonly<PluginConfig>;
   setConfig(patch: PluginConfig): Promise<void>;
   readonly storage: {
     read(): Promise<PluginStorageDocument | null>;

@@ -87,7 +87,7 @@ export class DataStore {
   }
 
   get backendPluginsDir(): string { return path.join(this.dataDir, 'backend-plugins'); }
-  get backendConfigDir(): string { return path.join(this.dataDir, 'backend-config'); }
+  get pluginSecretsDir(): string { return path.join(this.dataDir, 'plugin-secrets'); }
 
   /** 创建目录并载入状态与鉴权文件；幂等。 */
   async init(): Promise<void> {
@@ -97,7 +97,7 @@ export class DataStore {
       mkdir(this.iconsDir, { recursive: true }),
       mkdir(this.pluginStorageDir, { recursive: true }),
       mkdir(this.backendPluginsDir, { recursive: true }),
-      mkdir(this.backendConfigDir, { recursive: true }),
+      mkdir(this.pluginSecretsDir, { recursive: true }),
       this.settingsAssets.init(),
     ]);
     await this.enqueueState(async () => {
@@ -298,33 +298,33 @@ export class DataStore {
     return path.join(destination, relativeEntry);
   }
 
-  async readBackendConfig(id: string): Promise<PluginConfig> {
+  async readPluginSecrets(id: string): Promise<PluginConfig> {
     if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
-    const file = path.join(this.backendConfigDir, `${id}.json`);
+    const file = path.join(this.pluginSecretsDir, `${id}.json`);
     try {
       const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
-      if (!isPlainObject(raw) || raw.version !== 1 || typeof raw.owner !== 'string' || !isPlainObject(raw.config)) throw new Error('后端配置文件格式无效');
-      if (raw.owner !== this.backendOwner(id)) return {};
-      return raw.config as PluginConfig;
+      if (!isPlainObject(raw) || raw.version !== 1 || typeof raw.owner !== 'string' || !isPlainObject(raw.secrets)) throw new Error('插件敏感配置文件格式无效');
+      if (raw.owner !== this.secretOwner(id)) return {};
+      return raw.secrets as PluginConfig;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
       throw error;
     }
   }
 
-  async writeBackendConfig(id: string, config: PluginConfig): Promise<void> {
+  async writePluginSecrets(id: string, secrets: PluginConfig): Promise<void> {
     if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
-    await writeFileAtomic(path.join(this.backendConfigDir, `${id}.json`), JSON.stringify({ version: 1, owner: this.backendOwner(id), config }, null, 2), 0o600);
+    await writeFileAtomic(path.join(this.pluginSecretsDir, `${id}.json`), JSON.stringify({ version: 1, owner: this.secretOwner(id), secrets }, null, 2), 0o600);
   }
 
-  private backendOwner(id: string): string {
+  private secretOwner(id: string): string {
     const entry = this.state.plugins.find(plugin => plugin.id === id);
     return JSON.stringify([entry?.source ?? null, entry?.backend ?? null]);
   }
 
-  async deleteBackendConfig(id: string): Promise<void> {
+  async deletePluginSecrets(id: string): Promise<void> {
     if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
-    await rm(path.join(this.backendConfigDir, `${id}.json`), { force: true });
+    await rm(path.join(this.pluginSecretsDir, `${id}.json`), { force: true });
   }
 
   /** 完整写盘并计算摘要后再发布内容寻址的镜像入口。 */

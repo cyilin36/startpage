@@ -7,6 +7,7 @@
 import { isUsableSearchTemplate } from './search';
 import type {
   PluginConfig,
+  PluginSettingsSchema,
   SettingsField,
   SettingsFileValue,
   SettingsListItem,
@@ -104,6 +105,141 @@ export function setSettingValue(target: PluginConfig, key: string, value: unknow
     current = current[segment] as Record<string, unknown>;
   }
   current[segments[segments.length - 1] as string] = value;
+}
+
+/** 删除点路径对应的值，并清理因此变空的中间对象。 */
+export function deleteSettingValue(target: PluginConfig, key: string): void {
+  const segments = pathSegments(key);
+  if (segments.length === 0) return;
+  const parents: Array<{ node: Record<string, unknown>; segment: string }> = [];
+  let current: Record<string, unknown> = target;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const segment = segments[index] as string;
+    const next = current[segment];
+    if (!isRecord(next)) return;
+    parents.push({ node: current, segment });
+    current = next;
+  }
+  const leaf = segments[segments.length - 1] as string;
+  if (!(leaf in current)) return;
+  delete current[leaf];
+  for (let index = parents.length - 1; index >= 0; index -= 1) {
+    const { node, segment } = parents[index]!;
+    const child = node[segment];
+    if (isRecord(child) && Object.keys(child).length === 0) {
+      delete node[segment];
+    } else {
+      break;
+    }
+  }
+}
+
+function fieldsHaveSecret(fields: readonly SettingsField[] | undefined): boolean {
+  if (!fields) return false;
+  for (const field of fields) {
+    if (field.secret === true) return true;
+    if (field.type === 'list' && fieldsHaveSecret(field.fields)) return true;
+  }
+  return false;
+}
+
+/** 设置契约中是否包含任意敏感字段（含列表子字段）。 */
+export function schemaHasSecretFields(schema: PluginSettingsSchema | undefined): boolean {
+  if (!schema) return false;
+  return schema.sections.some((section) => fieldsHaveSecret(section.fields));
+}
+
+function splitFieldsBySecret(
+  fields: readonly SettingsField[],
+  publicData: PluginConfig,
+  secretData: PluginConfig,
+): void {
+  for (const field of fields) {
+    const value = getSettingValue(publicData, field.key);
+    if (field.secret === true) {
+      if (value !== undefined) {
+        setSettingValue(secretData, field.key, value);
+        deleteSettingValue(publicData, field.key);
+      }
+      continue;
+    }
+    if (field.type === 'list' && field.fields && fieldsHaveSecret(field.fields) && Array.isArray(value)) {
+      const publicItems: SettingsListItem[] = [];
+      const secretItems: SettingsListItem[] = [];
+      for (const rawItem of value) {
+        if (!isRecord(rawItem)) continue;
+        const pubItem = cloneSettingsData(rawItem);
+        const secItem: SettingsListItem = {};
+        splitFieldsBySecret(field.fields, pubItem, secItem);
+        publicItems.push(pubItem);
+        if (Object.keys(secItem).length > 0 && typeof rawItem.id === 'string' && rawItem.id) {
+          secretItems.push({ id: rawItem.id, ...secItem });
+        }
+      }
+      setSettingValue(publicData, field.key, publicItems);
+      if (secretItems.length > 0) setSettingValue(secretData, field.key, secretItems);
+      else deleteSettingValue(secretData, field.key);
+    }
+  }
+}
+
+/** 按设置契约把配置拆分为普通设置与敏感设置两部分。 */
+export function splitSettingsBySecret(
+  schema: PluginSettingsSchema | undefined,
+  data: PluginConfig,
+): { publicData: PluginConfig; secretData: PluginConfig } {
+  const publicData = cloneSettingsData(data);
+  const secretData: PluginConfig = {};
+  if (!schema) return { publicData, secretData };
+  for (const section of schema.sections) {
+    splitFieldsBySecret(section.fields, publicData, secretData);
+  }
+  return { publicData, secretData };
+}
+
+function mergeRecordValues(base: Record<string, unknown>, overlay: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(overlay)) {
+    if (FORBIDDEN_SEGMENTS.has(key)) continue;
+    const existing = result[key];
+    if (isRecord(existing) && isRecord(value)) {
+      result[key] = mergeRecordValues(existing, value);
+    } else if (Array.isArray(existing) && Array.isArray(value)) {
+      const byId = new Map<string, Record<string, unknown>>();
+      let allHaveId = value.length > 0;
+      for (const item of value) {
+        if (isRecord(item) && typeof item.id === 'string' && item.id) {
+          byId.set(item.id, item);
+        } else {
+          allHaveId = false;
+          break;
+        }
+      }
+      if (allHaveId && existing.every((item) => isRecord(item) && typeof item.id === 'string' && item.id)) {
+        result[key] = existing.map((item) => {
+          const record = item as Record<string, unknown>;
+          const secretItem = byId.get(record.id as string);
+          return secretItem ? mergeRecordValues(record, secretItem) : record;
+        });
+      } else {
+        result[key] = value;
+      }
+    } else {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+/** 合并普通设置与服务端敏感设置，用于表单回显及后端插件读取完整配置。 */
+export function mergeSettingsData(
+  publicData: PluginConfig | undefined,
+  secretData: PluginConfig | undefined,
+): PluginConfig {
+  const base = cloneSettingsData(publicData ?? {});
+  const overlay = cloneSettingsData(secretData ?? {});
+  if (Object.keys(overlay).length === 0) return base;
+  return mergeRecordValues(base, overlay);
 }
 
 /** 字段默认值：优先使用声明值，否则按类型给出空值。 */

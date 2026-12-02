@@ -54,12 +54,12 @@ export interface StartpageHost {
 
   getPluginConfig(pluginId: string): PluginConfig;
   setPluginConfig(pluginId: string, patch: PluginConfig): Promise<void>;
-  getBackendConfig(pluginId: string): Promise<PluginConfig>;
-  setBackendConfig(pluginId: string, config: PluginConfig): Promise<void>;
+  /** 读取插件在服务端隔离保存的敏感设置字段。 */
+  getPluginSecrets(pluginId: string): Promise<PluginConfig>;
   /** 设置某项插件设置是否生效。 */
   setPluginSettingsEnabled(pluginId: string, enabled: boolean): Promise<void>;
-  /** 直接写入某插件的设置数据（整体替换）。 */
-  setPluginSettingsData(pluginId: string, data: PluginConfig): Promise<void>;
+  /** 直接写入某插件的设置数据（整体替换）；提供 `secrets` 时同步更新敏感字段。 */
+  setPluginSettingsData(pluginId: string, data: PluginConfig, secrets?: PluginConfig): Promise<void>;
   /** 删除孤立插件的设置项（关联插件必须不存在）。 */
   deletePluginSettings(pluginId: string): Promise<void>;
 

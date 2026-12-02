@@ -252,19 +252,16 @@ export class HttpStartpageApi implements StartpageApi {
     );
   }
 
-  async putPluginConfig(id: string, config: PluginConfig): Promise<ServerState> {
+  async putPluginConfig(id: string, config: PluginConfig, secrets?: PluginConfig): Promise<ServerState> {
+    const body = secrets !== undefined ? { config, secrets } : { config };
     return unwrapServerState(
-      await this.jsonRequest<unknown>(API_ROUTES.pluginConfig(id), 'PUT', { config }),
+      await this.jsonRequest<unknown>(API_ROUTES.pluginConfig(id), 'PUT', body),
     );
   }
 
-  async getBackendConfig(id: string): Promise<PluginConfig> {
-    const result = await this.request<{ config: PluginConfig }>(API_ROUTES.backendConfig(id));
-    return result.config;
-  }
-
-  async putBackendConfig(id: string, config: PluginConfig): Promise<void> {
-    await this.jsonRequest(API_ROUTES.backendConfig(id), 'PUT', { config });
+  async getPluginSecrets(id: string): Promise<PluginConfig> {
+    const result = await this.request<{ secrets: PluginConfig }>(API_ROUTES.pluginSecrets(id));
+    return result.secrets;
   }
 
   async reloadBackend(id: string): Promise<void> {

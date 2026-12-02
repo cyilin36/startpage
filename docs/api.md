@@ -32,11 +32,11 @@
 | PUT | `/api/plugins` | `{ plugins }` 整体替换有序插件列表 → `ServerState` |
 | PATCH | `/api/plugins/:id` | `{ enabled?, entry?, backend?, manifest? }` → `ServerState` |
 | DELETE | `/api/plugins/:id` | 移除插件条目，并清理其设置项与排序 id |
-| PUT | `/api/plugins/:id/config` | `{ config }` 替换该插件设置数据（`pluginSettings[id].data`，可含 `file` 字段的 data URL，不设体积配额） |
+| PUT | `/api/plugins/:id/config` | `{ config, secrets? }` 替换该插件设置数据（`pluginSettings[id].data`，可含 `file` 字段的 data URL，不设体积配额）；提供 `secrets` 时同步更新服务端隔离的敏感设置字段 |
+| GET | `/api/plugins/:id/secrets` | 读取该插件在服务端隔离保存的敏感设置字段（`secret: true`）；需登录，不在 `ServerState` 中 |
+| PUT | `/api/plugins/:id/secrets` | `{ secrets }` 整体替换该插件的敏感设置字段并同步后端实例 |
 | GET | `/api/plugins/:id/storage` | 读取插件私有数据：`{ ok, data, updatedAt? }`；未保存过时 `data` 为 `{}` |
 | PUT | `/api/plugins/:id/storage` | `{ data }` 整体写入插件私有数据（不设体积配额）→ `{ ok, updatedAt }` |
-| GET | `/api/plugins/:id/backend-config` | 读取后端私有配置与运行状态；需登录，不在 `ServerState` 中 |
-| PUT | `/api/plugins/:id/backend-config` | `{ config }` 整体替换后端私有配置并重启后端实例 |
 | POST | `/api/plugins/:id/backend-reload` | 重启后端实例；仓库代码更新用插件「更新」操作 |
 | 任意注册方法 | `/api/plugins/:id/backend/*` | 后端插件注册的鉴权路由，直接交给 Node 请求处理函数 |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |

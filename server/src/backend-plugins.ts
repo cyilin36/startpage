@@ -3,8 +3,8 @@ import { stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { validateManifest } from '@shared';
-import type { BackendHandler, BackendPluginContext, BackendPluginModule, PluginConfig, PluginEntry, ServerState } from '@shared';
+import { mergeSettingsData, schemaHasSecretFields, splitSettingsBySecret, validateManifest } from '@shared';
+import type { BackendHandler, BackendPluginContext, BackendPluginModule, PluginConfig, PluginEntry, PluginManifest } from '@shared';
 import type { DataStore } from './store';
 
 interface Running {
@@ -40,20 +40,41 @@ export class BackendPlugins {
     await this.sync();
   }
 
+  async readManifest(backendPath: string): Promise<PluginManifest> {
+    const candidate = await this.loadModule(backendPath);
+    const checked = validateManifest(candidate.manifest);
+    if (!checked.ok) throw new Error(`后端清单无效：${checked.errors.join('; ')}`);
+    return checked.value;
+  }
+
+  private async loadModule(backendPath: string): Promise<BackendPluginModule> {
+    const target = path.resolve(backendPath);
+    const metadata = await stat(target);
+    if (!metadata.isFile()) throw new Error(`后端入口不是文件：${target}`);
+    const imported: unknown = await import(`${pathToFileURL(target).href}?v=${metadata.mtimeMs}`);
+    const candidate = (imported as { default?: BackendPluginModule }).default;
+    if (!candidate || typeof candidate.mount !== 'function') throw new Error('后端模块缺少默认导出 mount(ctx)');
+    return candidate;
+  }
+
   private async reconcile(): Promise<void> {
     const state = this.store.getState();
-    const active = new Map(state.plugins.filter(entry => entry.backend && entry.enabled && state.settings.pluginSettings[entry.id]?.enabled !== false).map(entry => [entry.id, entry]));
+    const active = new Map(state.plugins.filter(entry => entry.backend && entry.enabled).map(entry => [entry.id, entry]));
     for (const [id, running] of this.running) {
       if (active.get(id)?.backend !== running.entry) await this.stop(id);
     }
     for (const entry of active.values()) {
       try {
-        const signature = JSON.stringify([state.settings.pluginSettings[entry.id]?.data ?? {}, await this.store.readBackendConfig(entry.id)]);
+        const settingsEnabled = state.settings.pluginSettings[entry.id]?.enabled !== false;
+        const mergedConfig = settingsEnabled
+          ? mergeSettingsData(state.settings.pluginSettings[entry.id]?.data, await this.store.readPluginSecrets(entry.id))
+          : {};
+        const signature = JSON.stringify(mergedConfig);
         const running = this.running.get(entry.id);
-        if (!running) await this.start(entry, state, signature);
+        if (!running) await this.start(entry, mergedConfig, signature);
         else if (running.configSignature !== signature) {
           await this.stop(entry.id);
-          await this.start(entry, state, signature);
+          await this.start(entry, mergedConfig, signature);
         }
         this.errors.delete(entry.id);
       } catch (error) {
@@ -65,31 +86,38 @@ export class BackendPlugins {
     for (const id of this.errors.keys()) if (!active.has(id)) this.errors.delete(id);
   }
 
-  private async start(entry: PluginEntry, state: ServerState, signature: string): Promise<void> {
-    const target = path.resolve(entry.backend!);
-    const metadata = await stat(target);
-    if (!metadata.isFile()) throw new Error(`后端入口不是文件：${target}`);
-    const imported: unknown = await import(`${pathToFileURL(target).href}?v=${metadata.mtimeMs}`);
-    const candidate = (imported as { default?: BackendPluginModule }).default;
-    if (!candidate || typeof candidate.mount !== 'function') throw new Error('后端模块缺少默认导出 mount(ctx)');
+  private async start(entry: PluginEntry, config: PluginConfig, signature: string): Promise<void> {
+    const candidate = await this.loadModule(entry.backend!);
     const checked = validateManifest(candidate.manifest);
     if (!checked.ok || checked.value.id !== entry.id) throw new Error(`后端清单无效或 ID 不匹配：${checked.ok ? entry.id : checked.errors.join('; ')}`);
     const running: Running = { entry: entry.backend!, module: candidate, routes: new Map(), cleanups: [], configSignature: signature };
     this.running.set(entry.id, running);
-    await candidate.mount(await this.context(entry, state, running));
+    await candidate.mount(this.context(entry, config, running));
   }
 
-  private async context(entry: PluginEntry, state: ServerState, running: Running): Promise<BackendPluginContext> {
+  private context(entry: PluginEntry, config: PluginConfig, running: Running): BackendPluginContext {
     const id = entry.id;
     return {
       pluginId: id,
       manifest: running.module.manifest,
-      config: await this.store.readBackendConfig(id),
-      frontendConfig: state.settings.pluginSettings[id]?.data ?? {},
+      config,
       setConfig: async patch => {
-        const current = await this.store.readBackendConfig(id);
-        await this.store.writeBackendConfig(id, { ...current, ...patch });
-        void this.sync();
+        const currentState = this.store.getState();
+        const currentPublic = currentState.settings.pluginSettings[id]?.data ?? {};
+        const currentSecrets = await this.store.readPluginSecrets(id);
+        const nextMerged: PluginConfig = { ...mergeSettingsData(currentPublic, currentSecrets), ...patch };
+        const schema = running.module.manifest.settings ?? entry.manifest?.settings;
+        const { publicData, secretData } = splitSettingsBySecret(schema, nextMerged);
+        if (schemaHasSecretFields(schema) || Object.keys(secretData).length > 0) {
+          await this.store.writePluginSecrets(id, secretData);
+        }
+        await this.store.updateState(draft => {
+          const existing = draft.settings.pluginSettings[id];
+          draft.settings.pluginSettings[id] = {
+            enabled: existing ? existing.enabled : true,
+            data: publicData,
+          };
+        });
       },
       storage: {
         read: () => this.store.readPluginStorage(id),

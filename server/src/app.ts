@@ -38,6 +38,7 @@ import type {
   PluginConfig,
   PluginEntry,
   PluginInfo,
+  PluginManifest,
   ServerState,
 } from '@shared';
 import { AuthManager, buildClearSessionCookie, buildSessionCookie } from './auth';
@@ -72,7 +73,7 @@ const PLUGIN_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/config$/;
 const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
 const PLUGIN_ITEM_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const SETTINGS_PLUGIN_ROUTE = /^\/api\/settings\/plugins\/([^/]+)$/;
-const BACKEND_CONFIG_ROUTE = /^\/api\/plugins\/([^/]+)\/backend-config$/;
+const PLUGIN_SECRETS_ROUTE = /^\/api\/plugins\/([^/]+)\/secrets$/;
 const BACKEND_RELOAD_ROUTE = /^\/api\/plugins\/([^/]+)\/backend-reload$/;
 const BACKEND_ROUTE = /^\/api\/plugins\/([^/]+)\/backend\/(.*)$/;
 
@@ -233,6 +234,7 @@ interface RepositoryInstallPluginItem {
   entryPath: string;
   entry?: string;
   backend?: string;
+  manifest?: PluginManifest;
   info?: PluginInfo;
 }
 
@@ -574,22 +576,21 @@ async function routeRequest(
     return;
   }
 
-  const backendConfigMatch = BACKEND_CONFIG_ROUTE.exec(pathname);
-  if (backendConfigMatch) {
-    await deps.backend.sync();
-    const id = requirePluginId(backendConfigMatch[1] ?? '');
+  const pluginSecretsMatch = PLUGIN_SECRETS_ROUTE.exec(pathname);
+  if (pluginSecretsMatch) {
+    const id = requirePluginId(pluginSecretsMatch[1] ?? '');
     const entry = store.getState().plugins.find(plugin => plugin.id === id);
-    if (!entry?.backend) throw new HttpError(404, '后端插件不存在');
+    if (!entry) throw new HttpError(404, `插件不存在：${id}`);
     if (method === 'GET') {
-      sendJson(res, 200, { ok: true, config: await store.readBackendConfig(id), runtime: deps.backend.status(id) });
+      sendJson(res, 200, { ok: true, secrets: await store.readPluginSecrets(id) });
       return;
     }
     if (method === 'PUT') {
       const body = await readJsonBody(req);
-      if (!isPlainObject(body) || !isPlainObject(body.config)) throw new HttpError(400, 'config 必须是对象');
-      await store.writeBackendConfig(id, body.config);
+      if (!isPlainObject(body) || !isPlainObject(body.secrets)) throw new HttpError(400, 'secrets 必须是对象');
+      await store.writePluginSecrets(id, body.secrets as PluginConfig);
       await deps.backend.sync();
-      sendJson(res, 200, { ok: true, runtime: deps.backend.status(id) });
+      sendJson(res, 200, { ok: true });
       return;
     }
     methodNotAllowed(['GET', 'PUT']);
@@ -675,11 +676,13 @@ async function routeRequest(
       for (const plugin of resolution.plugins) {
         const asset = plugin.file ? await store.savePluginAssetStream(createReadStream(plugin.file)) : undefined;
         const backend = plugin.backendPath ? await store.saveBackendPluginTree(plugin.repositoryRoot, plugin.backendPath, `${resolution.repository.url}:${resolution.repository.commit}:${plugin.backendPath}`) : undefined;
+        const manifest = !asset && backend ? await deps.backend.readManifest(backend) : undefined;
         installed.push({
           id: plugin.id,
           entryPath: plugin.entryPath,
           ...(asset ? { entry: asset.entry } : {}),
           ...(backend ? { backend } : {}),
+          ...(manifest ? { manifest } : {}),
           ...(Object.keys(plugin.info).length > 0 ? { info: plugin.info } : {}),
         });
       }
@@ -729,6 +732,10 @@ async function routeRequest(
     const body = await readJsonBody(req);
     if (!isPlainObject(body)) throw new HttpError(400, '请求体必须是对象');
     const config = parsePluginConfig(body.config);
+    if ('secrets' in body) {
+      if (!isPlainObject(body.secrets)) throw new HttpError(400, 'secrets 必须是对象');
+      await store.writePluginSecrets(id, body.secrets as PluginConfig);
+    }
     const state = await store.updateState((draft) => {
       const existing = draft.settings.pluginSettings[id];
       draft.settings.pluginSettings[id] = {
@@ -736,6 +743,7 @@ async function routeRequest(
         data: config,
       };
     });
+    await deps.backend.sync();
     sendJson(res, 200, state);
     return;
   }
@@ -776,7 +784,7 @@ async function routeRequest(
         delete draft.settings.pluginSettings[id];
       });
       await store.deletePluginStorage(id);
-      await store.deleteBackendConfig(id);
+      await store.deletePluginSecrets(id);
       sendJson(res, 200, state);
       return;
     }
@@ -826,6 +834,7 @@ async function routeRequest(
           (pluginId) => pluginId !== id,
         );
       });
+      await store.deletePluginSecrets(id);
       sendJson(res, 200, state);
       return;
     }
@@ -925,7 +934,7 @@ async function routeRequest(
     const retained = new Set(state.plugins.map((plugin) => plugin.id));
     const removedIds = before.plugins.map(plugin => plugin.id).filter(id => !retained.has(id));
     const results = await Promise.allSettled(removedIds.map(async id => {
-      await Promise.all([store.deletePluginStorage(id), store.deleteBackendConfig(id)]);
+      await Promise.all([store.deletePluginStorage(id), store.deletePluginSecrets(id)]);
     }));
     const failed = removedIds.filter((_, index) => results[index].status === 'rejected');
     if (failed.length) {

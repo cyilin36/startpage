@@ -31,7 +31,7 @@ export const API_ROUTES = {
   plugins: '/api/plugins',
   plugin: (id: string) => `/api/plugins/${encodeURIComponent(id)}`,
   pluginConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/config`,
-  backendConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/backend-config`,
+  pluginSecrets: (id: string) => `/api/plugins/${encodeURIComponent(id)}/secrets`,
   backendReload: (id: string) => `/api/plugins/${encodeURIComponent(id)}/backend-reload`,
   backendRoute: (id: string, route: string) => `/api/plugins/${encodeURIComponent(id)}/backend/${route.replace(/^\/+/, '')}`,
   pluginStorage: (id: string) => `/api/plugins/${encodeURIComponent(id)}/storage`,
@@ -90,6 +90,8 @@ export interface PluginPatchRequest {
 
 export interface PluginConfigPutRequest {
   config: PluginConfig;
+  /** 仅包含 `secret: true` 字段的服务端私有配置；省略时保留现有敏感字段。 */
+  secrets?: PluginConfig;
 }
 
 /** 插件私有数据读取响应；未保存过时 `data` 为空映射。 */
@@ -155,6 +157,7 @@ export interface RepositoryInstallPlugin {
   entryPath: string;
   entry?: string;
   backend?: string;
+  manifest?: PluginManifest;
   info?: PluginInfo;
 }
 

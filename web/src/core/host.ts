@@ -251,7 +251,6 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         data: { ...entry.data },
       };
       if (manifest?.settings) view.schema = manifest.settings;
-      if (plugin?.backend) view.backend = true;
       entries.push(view);
     }
     return { pluginOrder: [...settings.pluginOrder], entries };
@@ -730,7 +729,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         try {
           const manifest: PluginManifest = item.entry
             ? (await this.loader.load(item.entry, { force: true })).manifest
-            : { id: item.id, name: item.info?.name ?? candidate?.info.name ?? item.id,
+            : item.manifest ?? { id: item.id, name: item.info?.name ?? candidate?.info.name ?? item.id,
                 version: item.info?.version ?? candidate?.info.version ?? '1.0.0', identifiers: [] };
           const expectedId = candidate?.id ?? item.id;
           if (manifest.id !== expectedId) {
@@ -868,7 +867,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         }
         const manifest: PluginManifest = item.entry
           ? (await this.loader.load(item.entry, { force: true })).manifest
-          : { id: item.id, name: item.info?.name ?? target.info.name ?? item.id,
+          : item.manifest ?? { id: item.id, name: item.info?.name ?? target.info.name ?? item.id,
               version: item.info?.version ?? target.info.version ?? '1.0.0', identifiers: [] };
         if (manifest.id !== entry.id) {
           return {
@@ -964,15 +963,9 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.notify();
   }
 
-  async getBackendConfig(pluginId: string): Promise<PluginConfig> {
-    if (!this.api.getBackendConfig) throw new Error('当前 API 不支持后端配置');
-    return this.request(() => this.api.getBackendConfig!(pluginId));
-  }
-
-  async setBackendConfig(pluginId: string, config: PluginConfig): Promise<void> {
-    if (!this.api.putBackendConfig) throw new Error('当前 API 不支持后端配置');
-    await this.request(() => this.api.putBackendConfig!(pluginId, config));
-    this.notify();
+  async getPluginSecrets(pluginId: string): Promise<PluginConfig> {
+    if (!this.api.getPluginSecrets) return {};
+    return this.request(() => this.api.getPluginSecrets!(pluginId));
   }
 
   /** 设置数据只读快照（不含密码）。 */
@@ -1238,8 +1231,8 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.notify();
   }
 
-  async setPluginSettingsData(pluginId: string, data: PluginConfig): Promise<void> {
-    const state = await this.request(() => this.api.putPluginConfig(pluginId, data));
+  async setPluginSettingsData(pluginId: string, data: PluginConfig, secrets?: PluginConfig): Promise<void> {
+    const state = await this.request(() => this.api.putPluginConfig(pluginId, data, secrets));
     this.applyServerState(state);
     this.broadcastSettingsChange();
     const runtime = this.runtimes.get(pluginId);

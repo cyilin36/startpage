@@ -152,6 +152,8 @@ export interface SettingsField {
   multiple?: boolean;
   /** `file` 类型：文件选择器的 `accept` 提示，如 `image/*`。 */
   accept?: string;
+  /** 敏感字段：留存服务端私有存储，不进入页面状态与配置导出；`text` 类型以密码框渲染。 */
+  secret?: boolean;
 }
 
 /** 设置分组：设置页内按分组呈现的分栏。 */
@@ -505,7 +507,6 @@ export interface PluginSettingsEntryView {
   data: PluginConfig;
   /** 插件声明的设置契约；未声明时为 undefined。 */
   schema?: PluginSettingsSchema;
-  backend?: boolean;
 }
 
 /** 设置数据的展示视图。 */

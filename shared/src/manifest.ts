@@ -227,6 +227,9 @@ function validateSettingsField(
   if (raw.accept !== undefined && (typeof raw.accept !== 'string' || raw.accept.length > 256)) {
     errors.push(`${path}.accept 必须是不超过 256 字符的字符串`);
   }
+  if (raw.secret !== undefined && typeof raw.secret !== 'boolean') {
+    errors.push(`${path}.secret 必须是布尔值`);
+  }
   if (errors.length > startErrors) return null;
   const field: SettingsField = { key, type: type as SettingsFieldType, label };
   if (typeof raw.description === 'string') field.description = raw.description;
@@ -252,6 +255,7 @@ function validateSettingsField(
   if (typeof raw.itemLabel === 'string' && raw.itemLabel.trim()) field.itemLabel = raw.itemLabel.trim();
   if (raw.multiple === true) field.multiple = true;
   if (typeof raw.accept === 'string' && raw.accept.trim()) field.accept = raw.accept.trim();
+  if (raw.secret === true) field.secret = true;
   return field;
 }
 

@@ -12,11 +12,14 @@ import {
   defaultFieldValue,
   getSettingValue,
   isSettingsImageAsset,
+  mergeSettingsData,
   type SettingsImageAsset,
   readFieldValue,
   readFileFieldValue,
   resolveSelectOptions,
+  schemaHasSecretFields,
   setSettingValue,
+  splitSettingsBySecret,
 } from '@shared';
 import type {
   HostState,
@@ -257,6 +260,10 @@ function renderField(
       textarea.rows = field.rows ?? 4;
       if (field.placeholder) textarea.placeholder = field.placeholder;
       if (field.maxLength !== undefined) textarea.maxLength = field.maxLength;
+      if (field.secret) {
+        textarea.spellcheck = false;
+        textarea.autocomplete = 'off';
+      }
       textarea.value = String(current);
       control.appendChild(textarea);
       read = () => textarea.value;
@@ -396,7 +403,8 @@ function renderField(
     }
     default: {
       const input = el('input', 'sp-input');
-      input.type = 'text';
+      input.type = field.secret ? 'password' : 'text';
+      if (field.secret) input.autocomplete = 'off';
       input.id = controlId;
       if (field.placeholder) input.placeholder = field.placeholder;
       if (field.maxLength !== undefined) input.maxLength = field.maxLength;
@@ -440,6 +448,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
   element.append(head, layout);
 
   let selectedId: string | null = null;
+  let renderRevision = 0;
 
   function ensureSelection(entries: readonly PluginSettingsEntryView[]): PluginSettingsEntryView | null {
     if (entries.length === 0) return null;
@@ -541,6 +550,7 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
   }
 
   function renderForm(entry: PluginSettingsEntryView): void {
+    const currentRevision = ++renderRevision;
     main.replaceChildren();
     main.dataset.settingsId = entry.pluginId;
     main.appendChild(renderHeader(entry));
@@ -549,137 +559,137 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
       main.appendChild(renderOrphan(entry));
       return;
     }
-    if (entry.backend) {
-      const section = el('fieldset', 'sp-settings-section');
-      section.appendChild(el('legend', 'sp-settings-section-title', '后端配置'));
-      section.appendChild(el('p', 'sp-settings-section-desc', '仅登录后读取，保存在服务端独立文件中，不包含在页面状态或配置导出中。填写 JSON 对象。'));
-      const editor = el('textarea', 'sp-input') as HTMLTextAreaElement;
-      editor.rows = 10;
-      editor.spellcheck = false;
-      editor.setAttribute('aria-label', `${entry.name} 后端配置 JSON`);
+    const schema = entry.schema;
+    if (!schema) return;
+    const hasSecrets = schemaHasSecretFields(schema);
+
+    const mountSchemaForm = (initialData: PluginConfig): void => {
       const status = el('span', 'sp-muted');
-      const save = el('button', 'sp-btn sp-btn-primary', '保存后端配置');
+      status.dataset.role = 'entry-status';
+      status.setAttribute('role', 'status');
+
+      const controls: FieldControl[] = [];
+      const dynamicSelects: Array<() => void> = [];
+      const context: FieldRenderContext = {
+        getData: () => {
+          const draft = cloneSettingsData(initialData);
+          for (const control of controls) setSettingValue(draft, control.field.key, control.read());
+          return draft;
+        },
+        registerDynamicSelect: (refresh) => dynamicSelects.push(refresh),
+        refreshDynamicSelects: () => {
+          for (const refresh of dynamicSelects) refresh();
+        },
+      };
+      const form = el('div', 'sp-settings-sections');
+      form.addEventListener('input', () => context.refreshDynamicSelects());
+      form.addEventListener('change', () => context.refreshDynamicSelects());
+
+      for (const section of schema.sections) {
+        const fieldset = el('fieldset', 'sp-settings-section');
+        fieldset.dataset.sectionId = section.id;
+        fieldset.appendChild(el('legend', 'sp-settings-section-title', section.title));
+        if (section.description) {
+          fieldset.appendChild(el('p', 'sp-settings-section-desc', section.description));
+        }
+        const fields: SettingsField[] = section.fields;
+        for (const field of fields) {
+          const control = renderField(field, initialData, context);
+          controls.push(control);
+          fieldset.appendChild(control.node);
+        }
+        form.appendChild(fieldset);
+      }
+      main.appendChild(form);
+
+      const actions = el('div', 'sp-row sp-settings-actions');
+      const save = el('button', 'sp-btn sp-btn-primary', '保存');
       save.type = 'button';
+      save.dataset.action = 'save-settings-data';
+      const reset = el('button', 'sp-btn sp-btn-sm', '恢复默认值');
+      reset.type = 'button';
+      reset.dataset.action = 'reset-settings-defaults';
+      reset.addEventListener('click', () => {
+        for (const control of controls) control.setDefault();
+        status.textContent = '已填入默认值，点击保存后生效';
+      });
       save.addEventListener('click', () => {
-        let config: unknown;
-        try { config = JSON.parse(editor.value); }
-        catch { status.textContent = 'JSON 格式错误'; return; }
-        if (!config || typeof config !== 'object' || Array.isArray(config)) { status.textContent = '请输入 JSON 对象'; return; }
+        if (form.querySelector('[aria-busy="true"]')) {
+          status.textContent = '文件读取中，请稍后保存';
+          return;
+        }
+        const rawData = cloneSettingsData(initialData);
+        for (const control of controls) {
+          setSettingValue(rawData, control.field.key, control.read());
+        }
+        const data = cloneSettingsData(initialData);
+        const errors: string[] = [];
+        for (const control of controls) {
+          const field = control.field;
+          const raw = getSettingValue(rawData, field.key);
+          // 只保留该字段已有的托管引用；新选文件仍走普通 data URL 校验与上传。
+          const stored = getSettingValue(initialData, field.key);
+          if (field.type === 'file' && !field.multiple && field.accept === 'image/*' &&
+              isSettingsImageAsset(stored) && isSettingsImageAsset(raw) && raw.assetUrl === stored.assetUrl) {
+            continue;
+          }
+          const coerced = coerceFieldValue(field, raw, rawData);
+          if (!coerced.ok) {
+            errors.push(coerced.error);
+            continue;
+          }
+          setSettingValue(data, control.field.key, coerced.value);
+        }
+        if (errors.length > 0) {
+          status.textContent = errors.slice(0, 3).join('；');
+          ctx.toast('请检查设置项', 'error');
+          return;
+        }
         setBusy(save, true, '保存中…');
-        void host.setBackendConfig(entry.pluginId, config as PluginConfig)
-          .then(() => { status.textContent = '后端配置已保存'; ctx.toast('后端配置已保存', 'success'); })
-          .catch(error => { status.textContent = `保存失败：${messageOf(error)}`; })
+        status.textContent = '';
+        const commit = hasSecrets
+          ? (() => {
+              const { publicData, secretData } = splitSettingsBySecret(schema, data);
+              return host.setPluginSettingsData(entry.pluginId, publicData, secretData);
+            })()
+          : host.setPluginSettingsData(entry.pluginId, data);
+        void commit
+          .then(() => {
+            status.textContent = '已保存';
+            ctx.toast('设置已保存', 'success');
+            ctx.refresh();
+          })
+          .catch((error: unknown) => {
+            status.textContent = `保存失败：${messageOf(error)}`;
+          })
           .finally(() => setBusy(save, false));
       });
-      section.append(editor, save, status);
-      main.appendChild(section);
-      void host.getBackendConfig(entry.pluginId).then(config => {
-        if (main.dataset.settingsId === entry.pluginId) editor.value = JSON.stringify(config, null, 2);
-      }).catch(error => { status.textContent = `读取后端配置失败：${messageOf(error)}`; });
-    }
-    if (!entry.schema) return;
-
-    const status = el('span', 'sp-muted');
-    status.dataset.role = 'entry-status';
-    status.setAttribute('role', 'status');
-
-    const controls: FieldControl[] = [];
-    const dynamicSelects: Array<() => void> = [];
-    const context: FieldRenderContext = {
-      getData: () => {
-        const draft = cloneSettingsData(entry.data);
-        for (const control of controls) setSettingValue(draft, control.field.key, control.read());
-        return draft;
-      },
-      registerDynamicSelect: (refresh) => dynamicSelects.push(refresh),
-      refreshDynamicSelects: () => {
-        for (const refresh of dynamicSelects) refresh();
-      },
+      actions.append(save, reset, status);
+      main.appendChild(actions);
     };
-    const form = el('div', 'sp-settings-sections');
-    form.addEventListener('input', () => context.refreshDynamicSelects());
-    form.addEventListener('change', () => context.refreshDynamicSelects());
 
-    for (const section of entry.schema.sections) {
-      const fieldset = el('fieldset', 'sp-settings-section');
-      fieldset.dataset.sectionId = section.id;
-      fieldset.appendChild(el('legend', 'sp-settings-section-title', section.title));
-      if (section.description) {
-        fieldset.appendChild(el('p', 'sp-settings-section-desc', section.description));
-      }
-      const fields: SettingsField[] = section.fields;
-      for (const field of fields) {
-        const control = renderField(field, entry.data, context);
-        controls.push(control);
-        fieldset.appendChild(control.node);
-      }
-      form.appendChild(fieldset);
+    if (!hasSecrets) {
+      mountSchemaForm(entry.data);
+      return;
     }
-    main.appendChild(form);
 
-    const actions = el('div', 'sp-row sp-settings-actions');
-    const save = el('button', 'sp-btn sp-btn-primary', '保存');
-    save.type = 'button';
-    save.dataset.action = 'save-settings-data';
-    const reset = el('button', 'sp-btn sp-btn-sm', '恢复默认值');
-    reset.type = 'button';
-    reset.dataset.action = 'reset-settings-defaults';
-    reset.addEventListener('click', () => {
-      for (const control of controls) control.setDefault();
-      status.textContent = '已填入默认值，点击保存后生效';
-    });
-    save.addEventListener('click', () => {
-      if (form.querySelector('[aria-busy="true"]')) {
-        status.textContent = '文件读取中，请稍后保存';
-        return;
-      }
-      const rawData = cloneSettingsData(entry.data);
-      for (const control of controls) {
-        setSettingValue(rawData, control.field.key, control.read());
-      }
-      const data = cloneSettingsData(entry.data);
-      const errors: string[] = [];
-      for (const control of controls) {
-        const field = control.field;
-        const raw = getSettingValue(rawData, field.key);
-        // 只保留该字段已有的托管引用；新选文件仍走普通 data URL 校验与上传。
-        const stored = getSettingValue(entry.data, field.key);
-        if (field.type === 'file' && !field.multiple && field.accept === 'image/*' &&
-            isSettingsImageAsset(stored) && isSettingsImageAsset(raw) && raw.assetUrl === stored.assetUrl) {
-          continue;
-        }
-        const coerced = coerceFieldValue(field, raw, rawData);
-        if (!coerced.ok) {
-          errors.push(coerced.error);
-          continue;
-        }
-        setSettingValue(data, control.field.key, coerced.value);
-      }
-      if (errors.length > 0) {
-        status.textContent = errors.slice(0, 3).join('；');
-        ctx.toast('请检查设置项', 'error');
-        return;
-      }
-      setBusy(save, true, '保存中…');
-      status.textContent = '';
-      void host
-        .setPluginSettingsData(entry.pluginId, data)
-        .then(() => {
-          status.textContent = '已保存';
-          ctx.toast('设置已保存', 'success');
-          ctx.refresh();
-        })
-        .catch((error: unknown) => {
-          status.textContent = `保存失败：${messageOf(error)}`;
-        })
-        .finally(() => setBusy(save, false));
-    });
-    actions.append(save, reset, status);
-    main.appendChild(actions);
+    const loading = el('p', 'sp-muted', '正在加载设置…');
+    main.appendChild(loading);
+    void host
+      .getPluginSecrets(entry.pluginId)
+      .then((secrets) => {
+        if (currentRevision !== renderRevision || main.dataset.settingsId !== entry.pluginId) return;
+        loading.remove();
+        mountSchemaForm(mergeSettingsData(entry.data, secrets));
+      })
+      .catch((error: unknown) => {
+        if (currentRevision !== renderRevision || main.dataset.settingsId !== entry.pluginId) return;
+        loading.textContent = `读取敏感设置失败：${messageOf(error)}`;
+      });
   }
 
   function render(state: HostState): void {
-    const entries = (state.settings?.entries ?? []).filter(entry => entry.schema || entry.backend || !entry.exists);
+    const entries = (state.settings?.entries ?? []).filter(entry => entry.schema || !entry.exists);
     nav.replaceChildren();
     main.replaceChildren();
     if (entries.length === 0) {
