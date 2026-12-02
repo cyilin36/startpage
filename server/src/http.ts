@@ -38,17 +38,19 @@ export function applySecurityHeaders(req: IncomingMessage, res: ServerResponse):
     [
       "default-src 'self'",
       "script-src 'self' blob:",
-      "style-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline' https: http:",
       "img-src 'self' data: blob: https: http:",
-      "font-src 'self' data:",
-      "connect-src 'self' blob: https: http:",
+      "font-src 'self' data: https: http:",
+      "media-src 'self' data: blob: https: http:",
+      "connect-src 'self' blob: https: http: ws: wss:",
+      "frame-src 'self' https: http:",
+      "worker-src 'self' blob:",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
       "frame-ancestors 'self'",
     ].join('; '),
   );
-  res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
   if ((req.socket as { encrypted?: boolean } | undefined)?.encrypted) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }

@@ -265,7 +265,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   private notify(): void {
     // 保持设置页样式令牌的写权归属与最新状态一致；持有者变化会清除旧令牌。
-    this.settingsStyle.syncHolder(this.currentConflicts().settingsStyleWriteLockHolder);
+    this.settingsStyle.syncMounters(this.currentConflicts().settingsStyleMounters);
     const state = this.getState();
     for (const listener of [...this.listeners]) {
       try {
@@ -296,7 +296,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
       hasNavWriteLock: entry.enabled && conflicts.navMounters.includes(entry.id),
       hasSettingsStyleWriteLock:
-        entry.enabled && conflicts.settingsStyleWriteLockHolder === entry.id,
+        entry.enabled && conflicts.settingsStyleMounters.includes(entry.id),
       baseLayer: isBaseLayerPlugin(entry.id),
       dynamicWorkArea: manifest?.dynamicWorkArea === true,
     };
@@ -1150,7 +1150,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   /** 插件写入设置页样式令牌；非写权持有者被拒绝。 */
   setSettingsStyleTokens(pluginId: string, tokens: Record<string, string>): SettingsStyleResult {
-    this.settingsStyle.syncHolder(this.currentConflicts().settingsStyleWriteLockHolder);
+    this.settingsStyle.syncMounters(this.currentConflicts().settingsStyleMounters);
     return this.settingsStyle.set(pluginId, tokens);
   }
 
@@ -1160,7 +1160,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   }
 
   canWriteSettingsStyle(pluginId: string): boolean {
-    return this.currentConflicts().settingsStyleWriteLockHolder === pluginId;
+    return this.currentConflicts().settingsStyleMounters.includes(pluginId);
   }
 
   getSettingsStyleLockHolder(): string | null {

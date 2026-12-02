@@ -199,10 +199,10 @@ interface StyleAccess {
 }
 ```
 
-- 写权由**启用且声明 `style.settings`** 的插件中列表顺序最靠后者独占；其余返回 `{ ok: false, reason: 'no-write-lock' }`。
-- 令牌是一份受控白名单（见 `SETTINGS_TOKENS`），如 `--sp-settings-surface`、`--sp-settings-radius`、`--sp-settings-shadow`；未列出的变量一律拒绝，返回 `{ ok: false, reason: 'invalid-token' }`。
-- 令牌以内联 CSS 自定义属性写入设置页外壳根节点，默认回退到主题变量；插件卸载或写权转移时自动清除，恢复主题默认外观。
-- 令牌值按字符串校验，禁止 `url()`、`@import`、`expression()` 与控制字符等，避免任意 CSS 注入。
+- 所有**启用且声明 `style.settings`** 的插件均可写入 `--sp-settings-*` 样式令牌，按列表顺序叠加生效（靠后者覆盖同名变量）；未声明该权限返回 `{ ok: false, reason: 'no-permission' }`。
+- 常用令牌见 `SETTINGS_TOKENS`（如 `--sp-settings-surface`、`--sp-settings-radius`、`--sp-settings-shadow`），同时也允许任意合法的 `--sp-settings-*` 自定义属性名。
+- 令牌以内联 CSS 自定义属性写入设置页外壳根节点，默认回退到主题变量；插件卸载或禁用时自动清除其写入的令牌，恢复主题默认外观。
+- 令牌值校验仅拦截破坏声明结构的字符（如 `;`、`{`、`}`、`@import`、`expression()` 与控制字符）。
 - 与 `data.nav` 不同，`style.settings` 不涉及数据持久化，仅运行时生效。
 
 ### 6.4 设置契约 `manifest.settings`

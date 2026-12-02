@@ -32,7 +32,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
   function refresh(state: HostState): void {
     body.replaceChildren();
     const { conflicts, navMounters } = state.conflicts;
-    const { settingsStyleMounters, settingsStyleWriteLockHolder } = state.conflicts;
+    const { settingsStyleMounters } = state.conflicts;
 
     if (conflicts.length === 0) {
       const empty = el('div', 'sp-empty', '未检测到标识冲突。');
@@ -104,7 +104,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
       el(
         'p',
         'sp-section-desc',
-        'style.settings 允许插件覆盖设置页样式令牌，写入权由最后加载的挂载者独占，仅影响外观。',
+        'style.settings 允许插件写入 `--sp-settings-*` 样式令牌，多插件按顺序叠加生效（靠后者覆盖同名变量）。',
       ),
     );
 
@@ -113,22 +113,11 @@ export function createConflictsPanel(ctx: UiContext): Panel {
         el('p', 'sp-nav-owner sp-muted', '当前没有启用插件挂载 style.settings。'),
       );
     } else {
-      const styleHolder = el('p', 'sp-nav-owner');
-      styleHolder.append(
-        document.createTextNode('当前写权持有者：'),
-        el(
-          'strong',
-          undefined,
-          pluginName(state.plugins, settingsStyleWriteLockHolder ?? ''),
-        ),
-        document.createTextNode(`（${settingsStyleWriteLockHolder ?? ''}）`),
+      const styleMounters = el('p', 'sp-nav-owner');
+      styleMounters.append(
+        document.createTextNode('已挂载 style.settings 的启用插件（按叠加顺序）：'),
+        el('strong', undefined, settingsStyleMounters.map((id) => pluginName(state.plugins, id)).join('、')),
       );
-      styleSection.appendChild(styleHolder);
-
-      const styleMounters = el('p', 'sp-nav-claimants');
-      styleMounters.textContent = `已挂载 style.settings 的启用插件（按顺序）：${settingsStyleMounters
-        .map((id) => pluginName(state.plugins, id))
-        .join('、')}。排序最靠后者持有写权。`;
       styleSection.appendChild(styleMounters);
     }
 

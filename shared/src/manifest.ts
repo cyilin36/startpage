@@ -19,11 +19,12 @@ import type {
 import { isPlainObject } from './nav';
 import { normalizePluginPrerequisites } from './repository';
 
-const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,31}$/;
-const IDENTIFIER_PATTERN = /^\S{1,64}$/;
-const CSS_LENGTH_PATTERN = /^(?:\d+(?:\.\d+)?(?:px|%|rem|em|vh|vw)|auto)$/;
-const SETTING_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,63}$/;
+const IDENTIFIER_PATTERN = /^\S+$/;
+/** 合法的 CSS 长度/尺寸表达式（支持 px/%/rem/em/vh/vw/dvh/calc/min/max/clamp/fit-content 等，仅拦截注入字符）。 */
+const FORBIDDEN_CSS_VALUE = /[;{}<>\\]|url\s*\(|@import|expression\s*\(|javascript:|\/\*/i;
+const SETTING_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 const SETTINGS_FIELD_TYPES: readonly SettingsFieldType[] = [
   'text',
   'textarea',
@@ -67,10 +68,11 @@ function validateWorkArea(raw: unknown, errors: string[]): WorkAreaSpec | undefi
   for (const key of ['width', 'height', 'offsetX', 'offsetY'] as const) {
     const value = raw[key];
     if (value === undefined) continue;
-    if (typeof value !== 'string' || !CSS_LENGTH_PATTERN.test(value)) {
+    // eslint-disable-next-line no-control-regex
+    if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f]/.test(value) || FORBIDDEN_CSS_VALUE.test(value)) {
       errors.push(`workArea.${key} 必须是合法的 CSS 长度`);
     } else {
-      spec[key] = value;
+      spec[key] = value.trim();
     }
   }
   return spec;
@@ -106,7 +108,7 @@ function validateSettingsField(
   }
   const key = typeof raw.key === 'string' ? raw.key.trim() : '';
   if (!SETTING_KEY_PATTERN.test(key)) {
-    errors.push(`${path}.key 必须为 1-64 位字母数字与 ._- 组合`);
+    errors.push(`${path}.key 必须为字母数字与 ._- 组合`);
   } else if (seenKeys.has(key)) {
     errors.push(`${path}.key 重复：${key}`);
   }
@@ -116,7 +118,7 @@ function validateSettingsField(
     errors.push(`${path}.type 必须是 ${SETTINGS_FIELD_TYPES.join('/')} 之一`);
   }
   const label = typeof raw.label === 'string' ? raw.label.trim() : '';
-  if (!label || label.length > 64) errors.push(`${path}.label 必填且不超过 64 字符`);
+  if (!label) errors.push(`${path}.label 必填`);
   for (const textKey of ['description', 'placeholder'] as const) {
     if (raw[textKey] !== undefined && typeof raw[textKey] !== 'string') {
       errors.push(`${path}.${textKey} 必须是字符串`);
@@ -133,8 +135,8 @@ function validateSettingsField(
     }
   }
   if (raw.pattern !== undefined) {
-    if (typeof raw.pattern !== 'string' || raw.pattern.length > 512) {
-      errors.push(`${path}.pattern 必须是不超过 512 字符的字符串`);
+    if (typeof raw.pattern !== 'string') {
+      errors.push(`${path}.pattern 必须是字符串`);
     } else {
       try {
         new RegExp(raw.pattern);
@@ -168,8 +170,6 @@ function validateSettingsField(
     if (hasOptions) {
       if (!Array.isArray(raw.options) || raw.options.length === 0) {
         errors.push(`${path}.options 必填且不能为空`);
-      } else if (raw.options.length > 50) {
-        errors.push(`${path}.options 最多 50 项`);
       } else {
         options = [];
         const seenValues = new Set<string>();
@@ -214,8 +214,6 @@ function validateSettingsField(
     if (raw.fields !== undefined) {
       if (!Array.isArray(raw.fields)) {
         errors.push(`${path}.fields 必须是数组`);
-      } else if (raw.fields.length > 50) {
-        errors.push(`${path}.fields 最多 50 项`);
       } else {
         fields = [];
         const nestedKeys = new Set<string>();
@@ -225,8 +223,8 @@ function validateSettingsField(
         });
       }
     }
-    if (raw.itemLabel !== undefined && (typeof raw.itemLabel !== 'string' || raw.itemLabel.trim().length > 64)) {
-      errors.push(`${path}.itemLabel 必须是不超过 64 字符的字符串`);
+    if (raw.itemLabel !== undefined && typeof raw.itemLabel !== 'string') {
+      errors.push(`${path}.itemLabel 必须是字符串`);
     }
   } else if (raw.fields !== undefined || raw.itemLabel !== undefined) {
     errors.push(`${path}.fields/itemLabel 只适用于 list`);
@@ -239,8 +237,8 @@ function validateSettingsField(
   if (raw.multiple !== undefined && typeof raw.multiple !== 'boolean') {
     errors.push(`${path}.multiple 必须是布尔值`);
   }
-  if (raw.accept !== undefined && (typeof raw.accept !== 'string' || raw.accept.length > 256)) {
-    errors.push(`${path}.accept 必须是不超过 256 字符的字符串`);
+  if (raw.accept !== undefined && typeof raw.accept !== 'string') {
+    errors.push(`${path}.accept 必须是字符串`);
   }
   if (raw.secret !== undefined && typeof raw.secret !== 'boolean') {
     errors.push(`${path}.secret 必须是布尔值`);
@@ -292,7 +290,6 @@ export function validatePluginSettingsSchema(
     errors.push('settings.sections 必填且不能为空');
     return undefined;
   }
-  if (raw.sections.length > 20) errors.push('settings.sections 最多 20 项');
   const sections: SettingsSection[] = [];
   const seenSectionIds = new Set<string>();
   const seenKeys = new Set<string>();
@@ -303,11 +300,11 @@ export function validatePluginSettingsSchema(
       return;
     }
     const id = typeof item.id === 'string' ? item.id.trim() : '';
-    if (!SETTING_KEY_PATTERN.test(id)) errors.push(`${path}.id 必须为 1-64 位字母数字与 ._- 组合`);
+    if (!SETTING_KEY_PATTERN.test(id)) errors.push(`${path}.id 必须为字母数字与 ._- 组合`);
     else if (seenSectionIds.has(id)) errors.push(`${path}.id 重复：${id}`);
     seenSectionIds.add(id);
     const title = typeof item.title === 'string' ? item.title.trim() : '';
-    if (!title || title.length > 64) errors.push(`${path}.title 必填且不超过 64 字符`);
+    if (!title) errors.push(`${path}.title 必填`);
     if (item.description !== undefined && typeof item.description !== 'string') {
       errors.push(`${path}.description 必须是字符串`);
     }
@@ -316,7 +313,6 @@ export function validatePluginSettingsSchema(
       errors.push(`${path}.fields 必填且不能为空`);
       return;
     }
-    if (item.fields.length > 50) errors.push(`${path}.fields 最多 50 项`);
     const fields: SettingsField[] = [];
     item.fields.forEach((field, fieldIndex) => {
       const parsed = validateSettingsField(
@@ -348,17 +344,15 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
   if (!isPlainObject(raw)) return { ok: false, errors: ['清单必须是对象'] };
 
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
-  if (!ID_PATTERN.test(id)) errors.push('id 必须为小写 kebab-case，长度 1-64');
+  if (!ID_PATTERN.test(id)) errors.push('id 必须为小写 kebab-case，长度 1-128');
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-  if (!name || name.length > 64) errors.push('name 必填且不超过 64 字符');
+  if (!name) errors.push('name 必填');
   const version = typeof raw.version === 'string' ? raw.version.trim() : '';
   if (!VERSION_PATTERN.test(version)) errors.push('version 必填且符合语义化版本格式');
 
   const identifiers: string[] = [];
   if (!Array.isArray(raw.identifiers)) {
     errors.push('identifiers 必须是数组');
-  } else if (raw.identifiers.length > 64) {
-    errors.push('identifiers 最多 64 项');
   } else {
     const seen = new Set<string>();
     raw.identifiers.forEach((entry, index) => {
@@ -399,8 +393,6 @@ export function validateManifest(raw: unknown): ManifestValidationResult {
   if (raw.permissions !== undefined) {
     if (!Array.isArray(raw.permissions)) {
       errors.push('permissions 必须是数组');
-    } else if (raw.permissions.length > 64) {
-      errors.push('permissions 最多 64 项');
     } else {
       const seenPermissions = new Set<string>();
       raw.permissions.forEach((entry, index) => {

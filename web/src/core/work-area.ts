@@ -8,8 +8,8 @@
 import { PLUGIN_LAYER_Z_BASE } from '@shared';
 import type { Rect, WorkAreaAnchor, WorkAreaSpec } from '@shared';
 
-/** CSS 长度白名单，与 shared/src/manifest.ts 的清单校验保持一致。 */
-const CSS_LENGTH_PATTERN = /^(?:\d+(?:\.\d+)?(?:px|%|rem|em|vh|vw)|auto)$/;
+/** CSS 长度/尺寸安全校验，支持现代 CSS 表达式（calc/min/max/clamp/dvh 等），与 manifest.ts 保持一致。 */
+const FORBIDDEN_CSS_VALUE = /[;{}<>\\]|url\s*\(|@import|expression\s*\(|javascript:|\/\*/i;
 
 const KNOWN_ANCHORS: readonly WorkAreaAnchor[] = [
   'fullscreen',
@@ -34,7 +34,10 @@ function normalizeAnchor(anchor: WorkAreaAnchor | undefined): WorkAreaAnchor {
 
 function cssLength(value: string | undefined): string | null {
   if (typeof value !== 'string') return null;
-  return CSS_LENGTH_PATTERN.test(value) ? value : null;
+  const trimmed = value.trim();
+  // eslint-disable-next-line no-control-regex
+  if (!trimmed || /[\u0000-\u001f]/.test(trimmed) || FORBIDDEN_CSS_VALUE.test(trimmed)) return null;
+  return trimmed;
 }
 
 /** 偏移量：缺省或 `auto` 时按 `0px` 处理，避免生成非法 calc()。 */
