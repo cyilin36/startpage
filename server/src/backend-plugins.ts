@@ -16,6 +16,7 @@ import type {
   BackendHandler,
   BackendPluginContext,
   BackendPluginModule,
+  BackendRouteParams,
   NavData,
   NavWriteResult,
   PluginConfig,
@@ -31,15 +32,56 @@ const importRuntimeModule = new Function('specifier', 'return import(specifier)'
 interface ResolvedBackendModule {
   manifest: PluginManifest;
   mount(ctx: BackendPluginContext): void | Promise<void>;
+  update?(ctx: BackendPluginContext): void | Promise<void>;
   unmount?(): void | Promise<void>;
+}
+
+interface RegisteredRoute {
+  method: string;
+  pattern: string;
+  exact: boolean;
+  handler: BackendHandler;
 }
 
 interface Running {
   entry: string;
   module: ResolvedBackendModule;
-  routes: Map<string, BackendHandler>;
+  routes: RegisteredRoute[];
   cleanups: Array<() => void | Promise<void>>;
   configSignature: string;
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function matchRoutePattern(pattern: string, subpath: string): BackendRouteParams | null {
+  const cleanPattern = pattern.replace(/^\/+/, '');
+  const cleanPath = subpath.replace(/^\/+/, '');
+  if (cleanPattern === '*') return { '*': cleanPath };
+  const patternParts = cleanPattern ? cleanPattern.split('/') : [];
+  const pathParts = cleanPath ? cleanPath.split('/') : [];
+  const params: BackendRouteParams = {};
+
+  for (let i = 0; i < patternParts.length; i += 1) {
+    const part = patternParts[i]!;
+    if (part === '*' && i === patternParts.length - 1) {
+      params['*'] = pathParts.slice(i).join('/');
+      return params;
+    }
+    if (i >= pathParts.length) return null;
+    const actual = pathParts[i]!;
+    if (part.startsWith(':') && part.length > 1) {
+      params[part.slice(1)] = decodeSegment(actual);
+    } else if (part !== actual) {
+      return null;
+    }
+  }
+  return pathParts.length === patternParts.length ? params : null;
 }
 
 export class BackendPlugins {
@@ -84,19 +126,23 @@ export class BackendPlugins {
     if (candidate.server && typeof candidate.server.mount === 'function') {
       const serverHooks = candidate.server;
       const mount = serverHooks.mount.bind(serverHooks);
+      const update = typeof serverHooks.update === 'function' ? serverHooks.update.bind(serverHooks) : undefined;
       const unmount = typeof serverHooks.unmount === 'function' ? serverHooks.unmount.bind(serverHooks) : undefined;
       return {
         manifest: candidate.manifest,
         mount,
+        ...(update ? { update } : {}),
         ...(unmount ? { unmount } : {}),
       };
     }
     if (typeof candidate.mount === 'function') {
       const mount = candidate.mount.bind(candidate);
+      const update = typeof candidate.update === 'function' ? candidate.update.bind(candidate) : undefined;
       const unmount = typeof candidate.unmount === 'function' ? candidate.unmount.bind(candidate) : undefined;
       return {
         manifest: candidate.manifest,
         mount,
+        ...(update ? { update } : {}),
         ...(unmount ? { unmount } : {}),
       };
     }
@@ -119,8 +165,13 @@ export class BackendPlugins {
         const running = this.running.get(entry.id);
         if (!running) await this.start(entry, mergedConfig, signature);
         else if (running.configSignature !== signature) {
-          await this.stop(entry.id);
-          await this.start(entry, mergedConfig, signature);
+          if (running.module.update) {
+            running.configSignature = signature;
+            await running.module.update(this.context(entry, mergedConfig, running));
+          } else {
+            await this.stop(entry.id);
+            await this.start(entry, mergedConfig, signature);
+          }
         }
         this.errors.delete(entry.id);
       } catch (error) {
@@ -136,7 +187,7 @@ export class BackendPlugins {
     const candidate = await this.loadModule(entry.backend!);
     const checked = validateManifest(candidate.manifest);
     if (!checked.ok || checked.value.id !== entry.id) throw new Error(`后端清单无效或 ID 不匹配：${checked.ok ? entry.id : checked.errors.join('; ')}`);
-    const running: Running = { entry: entry.backend!, module: candidate, routes: new Map(), cleanups: [], configSignature: signature };
+    const running: Running = { entry: entry.backend!, module: candidate, routes: [], cleanups: [], configSignature: signature };
     this.running.set(entry.id, running);
     await candidate.mount(this.context(entry, config, running));
   }
@@ -200,10 +251,19 @@ export class BackendPlugins {
         write: data => this.store.writePluginStorage(id, data),
       },
       route: (method, route, handler) => {
-        const normalized = route.replace(/^\/+/, '');
-        const key = `${method.toUpperCase()} /${normalized}`;
-        running.routes.set(key, handler);
-        return () => { if (running.routes.get(key) === handler) running.routes.delete(key); };
+        const normalizedMethod = method.toUpperCase();
+        const normalizedPattern = route.replace(/^\/+/, '');
+        const exact = !normalizedPattern.includes(':') && !normalizedPattern.includes('*');
+        const record: RegisteredRoute = { method: normalizedMethod, pattern: normalizedPattern, exact, handler };
+        const existingIndex = running.routes.findIndex(
+          (item) => item.method === normalizedMethod && item.pattern === normalizedPattern,
+        );
+        if (existingIndex >= 0) running.routes[existingIndex] = record;
+        else running.routes.push(record);
+        return () => {
+          const index = running.routes.indexOf(record);
+          if (index >= 0) running.routes.splice(index, 1);
+        };
       },
       onCleanup: fn => { running.cleanups.push(fn); },
       log: (...args) => console.log(`[plugin:${id}]`, ...args),
@@ -211,9 +271,29 @@ export class BackendPlugins {
   }
 
   async handle(id: string, req: IncomingMessage, res: ServerResponse, url: URL, subpath: string): Promise<boolean> {
-    const handler = this.running.get(id)?.routes.get(`${(req.method ?? 'GET').toUpperCase()} /${subpath}`);
-    if (!handler) return false;
-    await handler(req, res, url);
+    const running = this.running.get(id);
+    if (!running) return false;
+    const method = (req.method ?? 'GET').toUpperCase();
+    const cleanPath = subpath.replace(/^\/+/, '');
+
+    // 匹配优先级：精确方法精确路径 > 精确方法动态模式 > 通配方法精确路径 > 通配方法动态模式。
+    const candidates: Array<{ route: RegisteredRoute; params: BackendRouteParams; rank: number }> = [];
+    for (const route of running.routes) {
+      if (route.method !== method && route.method !== '*') continue;
+      const methodRank = route.method === method ? 0 : 2;
+      if (route.exact) {
+        if (route.pattern === cleanPath) {
+          candidates.push({ route, params: {}, rank: methodRank });
+        }
+        continue;
+      }
+      const params = matchRoutePattern(route.pattern, cleanPath);
+      if (params) candidates.push({ route, params, rank: methodRank + 1 });
+    }
+    if (candidates.length === 0) return false;
+    candidates.sort((a, b) => a.rank - b.rank);
+    const matched = candidates[0]!;
+    await matched.route.handler(req, res, url, matched.params);
     return true;
   }
 
@@ -225,7 +305,7 @@ export class BackendPlugins {
     for (const fn of running.cleanups.reverse()) {
       try { await fn(); } catch (error) { console.error(`[backend-plugins] cleanup ${id}`, error); }
     }
-    running.routes.clear();
+    running.routes.length = 0;
   }
 
   async close(): Promise<void> {

@@ -1,9 +1,9 @@
 /** 搜索配置归一化、旧配置迁移与搜索 URL 构造。 */
 import {
-  DEFAULT_SEARCH_TEMPLATE, isSettingsFileValue,
+  DEFAULT_SEARCH_TEMPLATE, isSettingsFileEntry,
   isUsableSearchTemplate, migrateLegacySearchConfig,
 } from '@shared';
-import type { SettingsFileValue } from '@shared';
+import type { SettingsFileEntry } from '@shared';
 export { DEFAULT_SEARCH_TEMPLATE, isUsableSearchTemplate } from '@shared';
 
 export function asRecord(value: unknown): Record<string, unknown> {
@@ -23,7 +23,7 @@ export interface SearchEngineDefinition {
   id: SearchEngineId;
   label: string;
   template: string;
-  icon?: SettingsFileValue | null;
+  icon?: SettingsFileEntry | null;
 }
 
 export const SEARCH_ENGINES: readonly SearchEngineDefinition[] = [
@@ -88,7 +88,8 @@ export function normalizeSearchConfig(raw: unknown): SearchConfig {
         while (usedIds.has(id)) id += '-copy';
       }
       usedIds.add(id);
-      const icon = isSettingsFileValue(entry.icon) && /^data:image\/[\w.+-]+;base64,/.test(entry.icon.dataUrl)
+      const icon = isSettingsFileEntry(entry.icon) &&
+        ('assetUrl' in entry.icon || /^data:image\/[\w.+-]+;base64,/.test(entry.icon.dataUrl))
         ? { ...entry.icon } : null;
       customEngines.push({ id, label, template, icon });
     }

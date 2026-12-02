@@ -299,16 +299,27 @@ export function isSettingsFileValue(value: unknown): value is SettingsFileValue 
   );
 }
 
-/** 读取文件字段的当前值：结构非法的项被丢弃。 */
+export type SettingsFileEntry = SettingsFileValue | SettingsImageAsset;
+
+export function isSettingsFileEntry(value: unknown): value is SettingsFileEntry {
+  return isSettingsFileValue(value) || isSettingsImageAsset(value);
+}
+
+/** 读取文件/图片字段的可展示地址（兼容托管引用 assetUrl 与内联 dataUrl）。 */
+export function settingsFileSrc(file: SettingsFileEntry): string {
+  return 'assetUrl' in file ? file.assetUrl : file.dataUrl;
+}
+
+/** 读取文件字段的当前值：结构非法的项被丢弃，同时兼容内联 dataUrl 与托管 assetUrl。 */
 export function readFileFieldValue(
   data: PluginConfig | undefined,
   field: SettingsField,
-): SettingsFileValue | SettingsFileValue[] | null {
+): SettingsFileEntry | SettingsFileEntry[] | null {
   const raw = getSettingValue(data, field.key);
   if (field.multiple) {
-    return Array.isArray(raw) ? raw.filter(isSettingsFileValue) : [];
+    return Array.isArray(raw) ? raw.filter(isSettingsFileEntry) : [];
   }
-  return isSettingsFileValue(raw) ? raw : null;
+  return isSettingsFileEntry(raw) ? raw : null;
 }
 
 /** 读取字段当前值：类型不符时回退默认值。 */
@@ -319,8 +330,8 @@ export function readFieldValue(
   | string
   | number
   | boolean
-  | SettingsFileValue
-  | SettingsFileValue[]
+  | SettingsFileEntry
+  | SettingsFileEntry[]
   | SettingsListItem[]
   | null {
   if (field.type === 'file') return readFileFieldValue(data, field);
@@ -363,8 +374,8 @@ export type FieldCoerceResult =
         | string
         | number
         | boolean
-        | SettingsFileValue
-        | SettingsFileValue[]
+        | SettingsFileEntry
+        | SettingsFileEntry[]
         | SettingsListItem[]
         | null;
     }
@@ -411,7 +422,7 @@ export function coerceFieldValue(
         ? { ok: false, error: `${field.label} 为必填项` }
         : { ok: true, value: [] };
       if (!Array.isArray(raw)) return { ok: false, error: `${field.label} 必须是文件列表` };
-      const files = raw.filter(isSettingsFileValue);
+      const files = raw.filter(isSettingsFileEntry);
       if (files.length !== raw.length) return { ok: false, error: `${field.label} 包含无效文件` };
       const requiredError = requiredValue(field, files);
       return requiredError ? { ok: false, error: requiredError } : { ok: true, value: files };
@@ -419,7 +430,7 @@ export function coerceFieldValue(
     if (raw === null || raw === undefined) {
       return field.required ? { ok: false, error: `${field.label} 为必填项` } : { ok: true, value: null };
     }
-    if (!isSettingsFileValue(raw)) return { ok: false, error: `${field.label} 必须是文件` };
+    if (!isSettingsFileEntry(raw)) return { ok: false, error: `${field.label} 必须是文件` };
     return { ok: true, value: raw };
   }
 

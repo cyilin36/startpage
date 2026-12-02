@@ -371,14 +371,11 @@ export class PluginRuntime {
       config,
       setConfig: (patch: PluginConfig) => this.env.saveConfig(pluginId, patch),
       backend: {
-        request: async (route: string, init?: RequestInit) => {
-          const response = await fetch(`/api/plugins/${encodeURIComponent(pluginId)}/backend/${route.replace(/^\/+/, '')}`, {
+        request: (route: string, init?: RequestInit) =>
+          fetch(`/api/plugins/${encodeURIComponent(pluginId)}/backend/${route.replace(/^\/+/, '')}`, {
             ...init,
             credentials: 'same-origin',
-          });
-          if (!response.ok) throw new Error(`插件后端请求失败（HTTP ${response.status}）`);
-          return response;
-        },
+          }),
       },
       data: {
         nav: {

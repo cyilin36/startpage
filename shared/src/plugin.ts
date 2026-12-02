@@ -153,6 +153,8 @@ export interface PluginContext {
 /** 插件服务端生命周期钩子。由构建流程自动拆分到服务端产物，绝不下发至浏览器。 */
 export interface PluginServerHooks {
   mount(ctx: BackendPluginContext): void | Promise<void>;
+  /** 可选配置热更新钩子：声明后配置变更时原地调用，不再卸载重启后端实例。 */
+  update?(ctx: BackendPluginContext): void | Promise<void>;
   unmount?(): void | Promise<void>;
 }
 
@@ -173,8 +175,16 @@ export function definePlugin(plugin: PluginModule): PluginModule {
 /** 插件卸载原因，便于插件区分重载与移除。 */
 export type PluginUnmountReason = 'disable' | 'uninstall' | 'reload' | 'shutdown' | 'error';
 
+/** 后端路由动态参数映射（`:param` 与通配符 `*`）。 */
+export type BackendRouteParams = Record<string, string>;
+
 /** Trusted server-side plugin API. Node built-ins and installed packages are available normally. */
-export type BackendHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void | Promise<void>;
+export type BackendHandler = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  params: BackendRouteParams,
+) => void | Promise<void>;
 
 export interface BackendNavAccess {
   /** 读取当前导航数据副本。 */
@@ -199,7 +209,10 @@ export interface BackendPluginContext {
     read(): Promise<PluginStorageDocument | null>;
     write(data: PluginConfig): Promise<PluginStorageDocument>;
   };
-  /** Register a route beneath /api/plugins/<id>/backend/, after normal authentication. */
+  /**
+   * Register a route beneath /api/plugins/<id>/backend/, after normal authentication.
+   * Supports `method = '*'` (any HTTP method), `:param` segments, and trailing `*` wildcards.
+   */
   route(method: string, route: string, handler: BackendHandler): () => void;
   onCleanup(fn: () => void | Promise<void>): void;
   log(...args: unknown[]): void;
@@ -208,6 +221,7 @@ export interface BackendPluginContext {
 export interface BackendPluginModule {
   manifest: PluginManifest;
   mount?(ctx: BackendPluginContext): void | Promise<void>;
+  update?(ctx: BackendPluginContext): void | Promise<void>;
   unmount?(): void | Promise<void>;
   server?: PluginServerHooks;
 }

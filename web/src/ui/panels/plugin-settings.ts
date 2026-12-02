@@ -11,14 +11,14 @@ import {
   createDefaultListItem,
   defaultFieldValue,
   getSettingValue,
-  isSettingsImageAsset,
   mergeSettingsData,
-  type SettingsImageAsset,
+  type SettingsFileEntry,
   readFieldValue,
   readFileFieldValue,
   resolveSelectOptions,
   schemaHasSecretFields,
   setSettingValue,
+  settingsFileSrc,
   splitSettingsBySecret,
 } from '@shared';
 import type {
@@ -298,11 +298,8 @@ function renderField(
     }
     case 'file': {
       const multiple = Boolean(field.multiple);
-      const stored = getSettingValue(data, field.key);
-      const initial = !multiple && field.accept === 'image/*' && isSettingsImageAsset(stored)
-        ? stored
-        : readFileFieldValue(data, field);
-      let selected: (SettingsFileValue | SettingsImageAsset)[] = multiple
+      const initial = readFileFieldValue(data, field);
+      let selected: SettingsFileEntry[] = multiple
         ? Array.isArray(initial)
           ? initial
           : []
@@ -338,9 +335,9 @@ function renderField(
       const updateView = (): void => {
         list.replaceChildren();
         for (const [index, file] of selected.entries()) {
-          const src = 'assetUrl' in file ? file.assetUrl : file.dataUrl;
-          if (field.accept === 'image/*' &&
-              ('assetUrl' in file || /^data:image\/[\w.+-]+;base64,/i.test(src))) {
+          const src = settingsFileSrc(file);
+          if (('assetUrl' in file || /^data:image\/[\w.+-]+;base64,/i.test(src)) &&
+              (field.accept === 'image/*' || file.type.startsWith('image/'))) {
             const preview = el('img', 'sp-file-preview');
             preview.alt = file.name;
             preview.src = src;
@@ -645,12 +642,6 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
         for (const control of controls) {
           const field = control.field;
           const raw = getSettingValue(rawData, field.key);
-          // 只保留该字段已有的托管引用；新选文件仍走普通 data URL 校验与上传。
-          const stored = getSettingValue(initialData, field.key);
-          if (field.type === 'file' && !field.multiple && field.accept === 'image/*' &&
-              isSettingsImageAsset(stored) && isSettingsImageAsset(raw) && raw.assetUrl === stored.assetUrl) {
-            continue;
-          }
           const coerced = coerceFieldValue(field, raw, rawData);
           if (!coerced.ok) {
             errors.push(coerced.error);

@@ -1,5 +1,5 @@
 import { el } from '../../_shared/dom';
-import type { SettingsFileValue } from '@shared';
+import { settingsFileSrc, type SettingsFileEntry } from '@shared';
 import type { BuiltinSearchEngineId } from './model';
 
 // 内联标识避免首页为加载引擎图标而访问第三方站点。
@@ -11,7 +11,7 @@ const marks: Record<BuiltinSearchEngineId | 'custom', string> = {
   custom: '<g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></g>',
 };
 
-export function engineIcon(id: string, file?: SettingsFileValue | null): HTMLSpanElement {
+export function engineIcon(id: string, file?: SettingsFileEntry | null): HTMLSpanElement {
   const icon = el('span', 'engine-icon');
   icon.setAttribute('aria-hidden', 'true');
   const fallback = () => {
@@ -21,7 +21,7 @@ export function engineIcon(id: string, file?: SettingsFileValue | null): HTMLSpa
   if (file) {
     const image = el('img');
     image.alt = '';
-    image.src = file.dataUrl;
+    image.src = settingsFileSrc(file);
     image.addEventListener('error', fallback, { once: true });
     icon.append(image);
   } else fallback();

@@ -57,9 +57,9 @@ export default definePlugin({
 - **浏览器端**：`fetch(entry)` 取回单文件自包含 ES 模块 → 生成同源 Blob URL → `import()` → 校验默认导出的 `manifest`。构建时已内联 `@shared` 及客户端依赖，并自动剥离 `server` 钩子、仅服务端使用的辅助函数与 `node:*` 导入；若浏览器钩子误引用了 `node:*` 模块，构建期直接报错拦截。
 - **服务端**：Node ESM 模块由服务端直接 `import()`，可使用 Node 内置模块、文件系统、网络及运行环境已安装的包，没有能力白名单或沙箱。服务端产物存放于私有数据目录，绝不通过静态资源路由提供。同时向后兼容旧版独立 `plugins/<id>/src/backend.ts` 写法。
 
-后端路由位于 `/api/plugins/<id>/backend/<route>`，沿用原有登录鉴权。前端同 ID 插件可调用 `await ctx.backend.request('message')`，返回标准 `Response`。插件设置前后端统一：均通过 `manifest.settings` 声明图形化表单；普通字段保存在 `pluginSettings[id].data`，标记 `secret: true` 的敏感字段单独保存在服务端 `data/plugin-secrets/<id>.json`（仅在鉴权后的 `/api/plugins/<id>/secrets` 读取，不写入 `/api/bootstrap`、`/api/state` 或普通配置导出）。后端 `ctx.config` 直接获取普通设置与敏感设置合并后的完整快照，无需区分前后端配置；`ctx.setConfig(patch)` 也会按契约自动拆分写入。卸载、删除孤立设置或恢复默认时会删除对应的敏感配置；同 ID 插件来源或后端入口变更时，旧敏感配置不会向新插件生效。
+后端路由位于 `/api/plugins/<id>/backend/<route>`，沿用原有登录鉴权；`ctx.route(method, route, handler)` 支持精确路径、路径参数（如 `servers/:id`，通过第 4 参数 `params` 读取）、尾部通配符（如 `proxy/*`，写入 `params['*']`）以及 `method = '*'` 匹配任意 HTTP 方法。前端同 ID 插件可调用 `await ctx.backend.request('message')`，直接返回标准 `Response`（非 2xx 不自动抛错，便于读取业务错误体）。插件设置前后端统一：均通过 `manifest.settings` 声明图形化表单；普通字段保存在 `pluginSettings[id].data`，标记 `secret: true` 的敏感字段单独保存在服务端 `data/plugin-secrets/<id>.json`（仅在鉴权后的 `/api/plugins/<id>/secrets` 读取，不写入 `/api/bootstrap`、`/api/state` 或普通配置导出）。后端 `ctx.config` 直接获取普通设置与敏感设置合并后的完整快照，无需区分前后端配置；`ctx.setConfig(patch)` 也会按契约自动拆分写入。卸载、删除孤立设置或恢复默认时会删除对应的敏感配置；同 ID 插件来源或后端入口变更时，旧敏感配置不会向新插件生效。
 
-后端 `mount(ctx)` 在插件启用时运行，禁用、卸载或服务关闭时调用 `unmount()` 与 `onCleanup()`；当该插件设置开关关闭时，后端实例保持运行但 `ctx.config` 为空对象 `{}`。设置变更会先卸载再挂载后端实例。管理页「重启」也重建实例；更新仓库代码请使用「更新」，它会安装新的私有代码快照。后端插件作者应在卸载钩子中释放所有副作用。服务端入口在受信任的 Node 进程中执行，安装仓库后端代码即授予其与服务端进程相同的能力。
+后端 `mount(ctx)` 在插件启用时运行，禁用、卸载或服务关闭时调用 `unmount()` 与 `onCleanup()`；当该插件设置开关关闭时，后端实例保持运行但 `ctx.config` 为空对象 `{}`。配置变更时，若插件声明了可选的 `server.update(ctx)` 钩子则原地热更新（不断开既有连接或定时器），否则先卸载再挂载重建实例。管理页「重启」也重建实例；更新仓库代码请使用「更新」，它会安装新的私有代码快照。后端插件作者应在卸载钩子中释放所有副作用。服务端入口在受信任的 Node 进程中执行，安装仓库后端代码即授予其与服务端进程相同的能力。
 
 ## 2. 清单（Manifest）
 
@@ -241,7 +241,7 @@ settings: {
 - `select` 必须提供 `options`；`range` 必须提供 `min` 与 `max`；`number`/`range` 可选 `min`/`max`/`step`。
 - `default` 类型必须与字段类型一致，缺失时按类型给出空值。
 - `file` 类型渲染文件选择控件，可选 `accept` 提示与 `multiple` 多选。字段值为 `{ name, type, size, dataUrl }`，多选为数组；文件内容以 base64 `data:` URL 保存为普通设置数据，随设置包一并导出与导入，不设体积配额。
-- 内置背景插件的 `imageFile` 和 `faviconFile` 是例外：运行时接收 `{ name, type, size, assetUrl }`，兼容旧的 `dataUrl`。设置包及全量配置包仍使用内联格式。第三方插件的 `file` 字段不受影响。
+- 所有插件（内置与第三方）上传的图片文件均统一托管为服务端独立资产文件：运行时自动替换为 `{ name, type, size, assetUrl }`（可通过 `@shared` 的 `settingsFileSrc(file)` 统一取展示地址，同时兼容旧 `dataUrl`）；导出设置包或全量配置包时自动还原为内联 base64 `dataUrl`。非图片文件继续保留内联 `dataUrl`。
 - 核心只校验文件值的结构，不解析、不执行文件内容；如何呈现与使用由插件自行决定，不得把未经处理的文件内容当作 HTML 或脚本注入页面。
 - 未声明设置契约的已安装插件，若声明了 `data.settings` 权限或已有设置数据，设置页保留生效开关，不提供编辑表单；否则不显示该插件。
 - 设置数据仍通过 `data.settings` 权限由插件读写（见下节）。
