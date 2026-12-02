@@ -86,6 +86,9 @@ export type SettingsFieldType =
   | 'file'
   | 'list';
 
+/** 设置字段排布方向：`horizontal` 为左右排布，`vertical` 为上下排布。 */
+export type SettingsLayout = 'horizontal' | 'vertical';
+
 /** 下拉选项。 */
 export interface SettingsSelectOption {
   value: string;
@@ -154,6 +157,8 @@ export interface SettingsField {
   accept?: string;
   /** 敏感字段：留存服务端私有存储，不进入页面状态与配置导出；`text` 类型以密码框渲染。 */
   secret?: boolean;
+  /** 字段排布方向；省略时继承所属分组/整体设置，未声明时 `list` 及其子字段默认上下排布，其余默认左右排布。 */
+  layout?: SettingsLayout;
 }
 
 /** 设置分组：设置页内按分组呈现的分栏。 */
@@ -161,12 +166,16 @@ export interface SettingsSection {
   id: string;
   title: string;
   description?: string;
+  /** 分组内字段的默认排布方向；可被单个字段的 `layout` 覆盖。 */
+  layout?: SettingsLayout;
   fields: SettingsField[];
 }
 
 /** 插件设置契约：声明后核心在设置页渲染图形化表单。 */
 export interface PluginSettingsSchema {
   version: number;
+  /** 插件设置表单的默认排布方向；可被分组或单个字段的 `layout` 覆盖。 */
+  layout?: SettingsLayout;
   sections: SettingsSection[];
 }
 

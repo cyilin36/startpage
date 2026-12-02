@@ -35,7 +35,7 @@ const manifest: PluginManifest = {
         ],
       },
       {
-        id: 'image', title: '背景图片', description: '图片模式优先使用上传的图片；移除后使用图片地址。', fields: [
+        id: 'image', title: '背景图片', description: '图片模式优先使用上传的图片；移除后使用图片地址。', layout: 'vertical', fields: [
           { key: 'imageFile', type: 'file', label: '上传图片', accept: 'image/*' },
           { key: 'background.imageUrl', type: 'text', label: '图片地址', placeholder: 'https://example.com/bg.jpg', default: '' },
         ],

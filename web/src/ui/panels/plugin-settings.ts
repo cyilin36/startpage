@@ -27,6 +27,7 @@ import type {
   PluginSettingsEntryView,
   SettingsField,
   SettingsFileValue,
+  SettingsLayout,
   SettingsListItem,
 } from '@shared';
 import { createColorPicker } from '../color-picker';
@@ -80,14 +81,24 @@ function badge(text: string, tone: 'warn' | 'muted' | 'info'): HTMLElement {
   return node;
 }
 
+export function resolveFieldLayout(
+  field: SettingsField,
+  inheritedLayout?: SettingsLayout,
+): SettingsLayout {
+  return field.layout ?? inheritedLayout ?? (field.type === 'list' ? 'vertical' : 'horizontal');
+}
+
 function renderField(
   field: SettingsField,
   data: PluginConfig,
   context: FieldRenderContext,
   idPrefix = 'sp-field',
+  inheritedLayout?: SettingsLayout,
 ): FieldControl {
+  const layout = resolveFieldLayout(field, inheritedLayout);
   const wrapper = el('div', 'sp-field');
   wrapper.dataset.fieldKey = field.key;
+  wrapper.dataset.layout = layout;
 
   const label = el('label', 'sp-field-label', field.label);
   const controlId = `${idPrefix}-${field.key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
@@ -139,7 +150,13 @@ function renderField(
         card.appendChild(head);
         const body = el('div', 'sp-list-item-fields');
         for (const child of field.fields ?? []) {
-          const childControl = renderField(child, item, context, `${controlId}-${String(item.id)}`);
+          const childControl = renderField(
+            child,
+            item,
+            context,
+            `${controlId}-${String(item.id)}`,
+            layout,
+          );
           row.controls.push(childControl);
           body.appendChild(childControl.node);
         }
@@ -592,9 +609,10 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
         if (section.description) {
           fieldset.appendChild(el('p', 'sp-settings-section-desc', section.description));
         }
+        const sectionLayout = section.layout ?? schema.layout;
         const fields: SettingsField[] = section.fields;
         for (const field of fields) {
-          const control = renderField(field, initialData, context);
+          const control = renderField(field, initialData, context, 'sp-field', sectionLayout);
           controls.push(control);
           fieldset.appendChild(control.node);
         }

@@ -235,6 +235,7 @@ settings: {
 字段类型：`text`、`textarea`、`number`、`range`、`boolean`、`select`、`color`、`file`、`list`。
 
 - `key` 支持点路径（如 `background.blur`），核心据此写入嵌套配置。
+- `layout` 可选 `'horizontal'`（左右排布）或 `'vertical'`（上下排布），支持在 `settings`、`sections[*]`、`fields[*]` 三个层级声明，按「字段 > 分组 > 整体设置」覆盖生效；省略时 `list` 字段及其子字段默认 `'vertical'`，其余字段默认 `'horizontal'`（窄屏下统一折叠为单列上下排布）。
 - `secret: true` 可用于任意字段（含 `list` 子字段）：字段仍在同一张设置表单中渲染（`text` 类型自动以密码框呈现），保存时由核心自动拆分到服务端私有存储 `data/plugin-secrets/<id>.json`，不进入 `/api/bootstrap`、`/api/state` 或配置导出；后端 `ctx.config` 会自动拿到合并后的完整配置。
 - `select` 必须提供 `options`；`range` 必须提供 `min` 与 `max`；`number`/`range` 可选 `min`/`max`/`step`。
 - `default` 类型必须与字段类型一致，缺失时按类型给出空值。

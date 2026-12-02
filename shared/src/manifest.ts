@@ -11,6 +11,7 @@ import type {
   PluginSettingsSchema,
   SettingsField,
   SettingsFieldType,
+  SettingsLayout,
   SettingsSection,
   WorkAreaAnchor,
   WorkAreaSpec,
@@ -34,6 +35,7 @@ const SETTINGS_FIELD_TYPES: readonly SettingsFieldType[] = [
   'file',
   'list',
 ];
+const SETTINGS_LAYOUTS: readonly SettingsLayout[] = ['horizontal', 'vertical'];
 
 const ANCHORS: readonly WorkAreaAnchor[] = [
   'fullscreen',
@@ -76,6 +78,19 @@ function validateWorkArea(raw: unknown, errors: string[]): WorkAreaSpec | undefi
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function validateSettingsLayout(
+  raw: unknown,
+  path: string,
+  errors: string[],
+): SettingsLayout | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !SETTINGS_LAYOUTS.includes(raw as SettingsLayout)) {
+    errors.push(`${path}.layout 必须是 ${SETTINGS_LAYOUTS.join('/')} 之一`);
+    return undefined;
+  }
+  return raw as SettingsLayout;
 }
 
 function validateSettingsField(
@@ -230,6 +245,7 @@ function validateSettingsField(
   if (raw.secret !== undefined && typeof raw.secret !== 'boolean') {
     errors.push(`${path}.secret 必须是布尔值`);
   }
+  const layout = validateSettingsLayout(raw.layout, path, errors);
   if (errors.length > startErrors) return null;
   const field: SettingsField = { key, type: type as SettingsFieldType, label };
   if (typeof raw.description === 'string') field.description = raw.description;
@@ -256,6 +272,7 @@ function validateSettingsField(
   if (raw.multiple === true) field.multiple = true;
   if (typeof raw.accept === 'string' && raw.accept.trim()) field.accept = raw.accept.trim();
   if (raw.secret === true) field.secret = true;
+  if (layout) field.layout = layout;
   return field;
 }
 
@@ -270,6 +287,7 @@ export function validatePluginSettingsSchema(
   }
   const version = raw.version === undefined ? 1 : raw.version;
   if (!isFiniteNumber(version) || version < 1) errors.push('settings.version 必须是正整数');
+  const schemaLayout = validateSettingsLayout(raw.layout, 'settings', errors);
   if (!Array.isArray(raw.sections) || raw.sections.length === 0) {
     errors.push('settings.sections 必填且不能为空');
     return undefined;
@@ -293,6 +311,7 @@ export function validatePluginSettingsSchema(
     if (item.description !== undefined && typeof item.description !== 'string') {
       errors.push(`${path}.description 必须是字符串`);
     }
+    const sectionLayout = validateSettingsLayout(item.layout, path, errors);
     if (!Array.isArray(item.fields) || item.fields.length === 0) {
       errors.push(`${path}.fields 必填且不能为空`);
       return;
@@ -310,10 +329,13 @@ export function validatePluginSettingsSchema(
     });
     const section: SettingsSection = { id, title, fields };
     if (typeof item.description === 'string') section.description = item.description;
+    if (sectionLayout) section.layout = sectionLayout;
     sections.push(section);
   });
   if (errors.length > 0) return undefined;
-  return { version: version as number, sections };
+  const schema: PluginSettingsSchema = { version: version as number, sections };
+  if (schemaLayout) schema.layout = schemaLayout;
+  return schema;
 }
 
 export type ManifestValidationResult =

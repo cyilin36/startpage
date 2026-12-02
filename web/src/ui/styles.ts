@@ -877,9 +877,7 @@ export const UI_STYLE_TEXT = `
   flex-direction: column;
 }
 
-[data-settings-id="builtin-background"] [data-section-id="image"] > .sp-field,
-.sp-field[data-field-key="search.customEngines"],
-.sp-field[data-field-key="search.customEngines"] .sp-list-item-fields > .sp-field {
+.sp-field[data-layout="vertical"] {
   display: flex;
   flex-direction: column;
   align-items: stretch;
