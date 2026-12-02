@@ -52,6 +52,17 @@ export function isSafeRepositoryPath(
   return extensions.some((extension) => lower.endsWith(extension));
 }
 
+/** 仓库内目录相对路径是否安全（POSIX 相对路径、无穿越、无查询与反斜杠）。 */
+export function isSafeRepositoryDir(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') || trimmed.includes('\\')) return false;
+  if (trimmed.includes('?') || trimmed.includes('#') || trimmed.includes('\0')) return false;
+  const segments = trimmed.split('/');
+  return !segments.some((segment) => !segment || segment === '.' || segment === '..');
+}
+
 function readText(
   raw: Record<string, unknown>,
   key: string,
@@ -269,16 +280,24 @@ export function validateRepositoryIndex(
         errors.push(`${path}.id 重复：${id}`);
       }
       seenIds.add(id);
+      const dir = typeof item.dir === 'string' ? item.dir.trim().replace(/\/+$/, '') : '';
       const entry = typeof item.entry === 'string' ? item.entry.trim() : '';
       const backend = typeof item.backend === 'string' ? item.backend.trim() : '';
-      if (!entry && !backend) errors.push(`${path} 至少需要 entry 或 backend`);
+      if (!dir && !entry && !backend) errors.push(`${path} 至少需要 dir、entry 或 backend`);
+      if (dir && (entry || backend)) errors.push(`${path}.dir 不能与 entry/backend 同时声明`);
+      if (dir && !isSafeRepositoryDir(dir)) errors.push(`${path}.dir 必须是仓库内的相对目录路径`);
       if (entry && !isSafeRepositoryPath(entry, ['.js', '.mjs'])) errors.push(`${path}.entry 必须是仓库内的 .js/.mjs 相对路径`);
       if (backend && !isSafeRepositoryPath(backend, ['.js', '.mjs'])) errors.push(`${path}.backend 必须是仓库内的 .js/.mjs 相对路径`);
-      const key = entry || backend;
+      const key = dir || entry || backend;
       if (seenEntries.has(key)) errors.push(`${path} 入口重复：${key}`);
       seenEntries.add(key);
 
-      const entryItem: RepositoryIndexItem = { id, ...(entry ? { entry } : {}), ...(backend ? { backend } : {}) };
+      const entryItem: RepositoryIndexItem = {
+        id,
+        ...(dir ? { dir } : {}),
+        ...(entry ? { entry } : {}),
+        ...(backend ? { backend } : {}),
+      };
       const itemName = readText(item, 'name', errors, path, 64);
       const descriptionValue = readText(item, 'description', errors, path, 500);
       const version = readText(item, 'version', errors, path, 32);

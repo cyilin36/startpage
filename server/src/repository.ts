@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import {
   REPOSITORY_INDEX_FILE,
   defaultInfoPath,
+  isSafeRepositoryDir,
   isSafeRepositoryPath,
   mergePluginInfo,
   normalizePluginInfo,
@@ -322,7 +323,7 @@ export class RepositoryManager {
     }
     const seen = new Set<string>();
     for (const entryPath of entryPaths) {
-      if (!isSafeRepositoryPath(entryPath, ['.js', '.mjs'])) {
+      if (!isSafeRepositoryPath(entryPath, ['.js', '.mjs']) && !isSafeRepositoryDir(entryPath)) {
         throw new HttpError(400, '插件入口路径不合法');
       }
       if (seen.has(entryPath)) {
@@ -425,6 +426,44 @@ export class RepositoryManager {
 
     const plugins: RepositoryPluginFile[] = [];
     for (const item of index.plugins) {
+      if (item.dir) {
+        const dirAbs = await this.resolveRepoPath(rootReal, item.dir);
+        if (!dirAbs || !(await stat(dirAbs).catch(() => undefined))?.isDirectory()) {
+          throw new HttpError(400, `仓库索引中的插件目录不存在：${item.dir}`);
+        }
+        let entryFile: string | undefined;
+        for (const name of ['client.js', 'client.mjs', 'index.js', 'index.mjs']) {
+          const candidate = await this.resolveRepoPath(rootReal, `${item.dir}/${name}`);
+          if (candidate && (await stat(candidate).catch(() => undefined))?.isFile()) {
+            entryFile = candidate;
+            break;
+          }
+        }
+        let backendPath: string | undefined;
+        let backendFile: string | undefined;
+        for (const name of ['server.mjs', 'server.js']) {
+          const rel = `${item.dir}/${name}`;
+          const candidate = await this.resolveRepoPath(rootReal, rel);
+          if (candidate && (await stat(candidate).catch(() => undefined))?.isFile()) {
+            backendPath = rel;
+            backendFile = candidate;
+            break;
+          }
+        }
+        if (!entryFile && !backendFile) {
+          throw new HttpError(400, `仓库插件目录 ${item.dir} 缺少入口文件（client.js/index.js 或 server.mjs）`);
+        }
+        plugins.push({
+          id: item.id,
+          entryPath: item.dir,
+          ...(backendPath ? { backendPath } : {}),
+          ...(entryFile ? { file: entryFile } : {}),
+          ...(backendFile ? { backendFile } : {}),
+          repositoryRoot: rootReal,
+          info: await this.readPluginInfo(rootReal, item),
+        });
+        continue;
+      }
       const entryPath = item.entry ?? item.backend!;
       const entryFile = item.entry ? await this.resolveRepoPath(rootReal, item.entry) : undefined;
       const backendFile = item.backend ? await this.resolveRepoPath(rootReal, item.backend) : undefined;
@@ -474,7 +513,7 @@ export class RepositoryManager {
     rootReal: string,
     item: RepositoryIndexItem,
   ): Promise<PluginInfo> {
-    const infoPath = item.info ?? defaultInfoPath(item.entry ?? item.backend!);
+    const infoPath = item.info ?? (item.dir ? `${item.dir}/plugin.json` : defaultInfoPath(item.entry ?? item.backend!));
     const sidecar = await this.readInfoFile(rootReal, infoPath, item.id);
     return mergePluginInfo(sidecar, indexItemInfo(item)) ?? {};
   }

@@ -148,12 +148,24 @@ export interface PluginContext {
   log(...args: unknown[]): void;
 }
 
-/** 插件模块默认导出结构。 */
+/** 插件服务端生命周期钩子。由构建流程自动拆分到服务端产物，绝不下发至浏览器。 */
+export interface PluginServerHooks {
+  mount(ctx: BackendPluginContext): void | Promise<void>;
+  unmount?(): void | Promise<void>;
+}
+
+/** 统一插件模块默认导出结构：可包含浏览器钩子、服务端钩子或两者兼有。 */
 export interface PluginModule {
   manifest: PluginManifest;
-  mount(container: HTMLElement, ctx: PluginContext): void | Promise<void>;
+  mount?(container: HTMLElement, ctx: PluginContext): void | Promise<void>;
   update?(ctx: PluginContext): void | Promise<void>;
   unmount?(): void | Promise<void>;
+  server?: PluginServerHooks;
+}
+
+/** 定义插件的类型辅助函数（零运行时开销）。 */
+export function definePlugin(plugin: PluginModule): PluginModule {
+  return plugin;
 }
 
 /** 插件卸载原因，便于插件区分重载与移除。 */
@@ -180,6 +192,7 @@ export interface BackendPluginContext {
 
 export interface BackendPluginModule {
   manifest: PluginManifest;
-  mount(ctx: BackendPluginContext): void | Promise<void>;
+  mount?(ctx: BackendPluginContext): void | Promise<void>;
   unmount?(): void | Promise<void>;
+  server?: PluginServerHooks;
 }

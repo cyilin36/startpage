@@ -4,22 +4,34 @@
 
 ## 1. 形态与装载
 
-浏览器入口为**单文件自包含 ES 模块**。构建产物位于 `/plugins/<id>.js`，不依赖相对路径的二次加载。插件也可以只有后端入口，或同时提供浏览器和后端入口；两端使用同一个插件 ID 与启停开关。
-
-模块必须默认导出一个对象：
+插件采用**单文件统一编写**（`plugins/<id>/src/index.ts`），默认导出一个对象（推荐使用 `definePlugin(...)`）：包含同一份 `manifest`，以及按需声明的浏览器端生命周期（`mount` / `update` / `unmount`）和服务端生命周期（`server.mount` / `server.unmount`）。构建脚本会自动将前后端代码与依赖拆分为独立的浏览器产物与服务端产物，仅前端、仅后端或全栈插件写法完全一致。
 
 ```ts
-import type { PluginModule } from '@shared';
+import { definePlugin } from '@shared';
+import { readFile } from 'node:fs/promises';
 
-const plugin: PluginModule = {
+export default definePlugin({
   manifest: {
     id: 'my-plugin',
     name: '示例插件',
     version: '1.0.0',
     identifiers: ['my.area'],
+    settings: {
+      version: 1,
+      sections: [
+        {
+          id: 'main',
+          title: '配置',
+          fields: [
+            { key: 'file', type: 'text', label: '读取路径' },
+            { key: 'apiKey', type: 'text', label: '密钥', secret: true },
+          ],
+        },
+      ],
+    },
   },
   mount(container, ctx) {
-    …
+    // 浏览器端渲染；构建时自动剥离 server 及其仅服务端使用的导入/辅助函数
   },
   update(ctx) {
     …
@@ -27,33 +39,23 @@ const plugin: PluginModule = {
   unmount() {
     …
   },
-};
-
-export default plugin;
-```
-
-核心装载流程：`fetch(entry)` 取回源码 → 生成同源 Blob URL → `import()` → 校验默认导出的 `manifest`。
-因此插件源码中不得再次引用相对路径模块（构建时已打包）；远程依赖只能通过 `fetch` 自行获取。
-
-后端入口是 Node ESM 模块，服务端直接 `import()`，可使用 Node 内置模块、文件系统、网络及运行环境已安装的包，没有能力白名单或沙箱。服务端入口放在私有数据目录，不通过静态资源路由提供。仓库安装会保留整个仓库目录结构，支持相对模块导入；本地 `plugins/<id>/src/backend.ts` 由 `npm run build:plugins` 构建到 `dist/backend-plugins/<id>.mjs`，可将该文件路径作为插件条目的 `backend` 值。浏览器入口仍使用 `entry`，仅后端插件省略 `entry` 即可。
-
-```ts
-import type { BackendPluginModule } from '@shared';
-import { readFile } from 'node:fs/promises';
-
-const backend: BackendPluginModule = {
-  manifest: { id: 'my-plugin', name: '示例', version: '1.0.0', identifiers: [] },
-  async mount(ctx) {
-    ctx.route('GET', 'message', async (_req, res) => {
-      const message = await readFile(String(ctx.config.file), 'utf8');
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ message }));
-    });
-    ctx.onCleanup(() => { /* 清理定时器、连接等 */ });
+  server: {
+    // 服务端逻辑（Node ESM）；构建时自动剥离浏览器端 mount/update/unmount
+    async mount(ctx) {
+      ctx.route('GET', 'message', async (_req, res) => {
+        const message = await readFile(String(ctx.config.file), 'utf8');
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ message }));
+      });
+      ctx.onCleanup(() => { /* 清理定时器、连接等 */ });
+    },
   },
-};
-export default backend;
+});
 ```
+
+核心装载与隔离流程：
+- **浏览器端**：`fetch(entry)` 取回单文件自包含 ES 模块 → 生成同源 Blob URL → `import()` → 校验默认导出的 `manifest`。构建时已内联 `@shared` 及客户端依赖，并自动剥离 `server` 钩子、仅服务端使用的辅助函数与 `node:*` 导入；若浏览器钩子误引用了 `node:*` 模块，构建期直接报错拦截。
+- **服务端**：Node ESM 模块由服务端直接 `import()`，可使用 Node 内置模块、文件系统、网络及运行环境已安装的包，没有能力白名单或沙箱。服务端产物存放于私有数据目录，绝不通过静态资源路由提供。同时向后兼容旧版独立 `plugins/<id>/src/backend.ts` 写法。
 
 后端路由位于 `/api/plugins/<id>/backend/<route>`，沿用原有登录鉴权。前端同 ID 插件可调用 `await ctx.backend.request('message')`，返回标准 `Response`。插件设置前后端统一：均通过 `manifest.settings` 声明图形化表单；普通字段保存在 `pluginSettings[id].data`，标记 `secret: true` 的敏感字段单独保存在服务端 `data/plugin-secrets/<id>.json`（仅在鉴权后的 `/api/plugins/<id>/secrets` 读取，不写入 `/api/bootstrap`、`/api/state` 或普通配置导出）。后端 `ctx.config` 直接获取普通设置与敏感设置合并后的完整快照，无需区分前后端配置；`ctx.setConfig(patch)` 也会按契约自动拆分写入。卸载、删除孤立设置或恢复默认时会删除对应的敏感配置；同 ID 插件来源或后端入口变更时，旧敏感配置不会向新插件生效。
 
@@ -321,9 +323,9 @@ interface PluginStorageAccess {
 
 ## 10. 构建约定
 
-- 源码目录：`plugins/<id>/src/index.ts`；内置插件为 `plugins/builtin-background`、`plugins/builtin-search`、`plugins/builtin-nav`、`plugins/builtin-login`。
-- 构建：`pnpm build:plugins`，产物写入 `web/public/plugins/<id>.js`。
-- 只允许从 `@shared` 导入类型与工具函数（构建时打包）。
+- 源码目录：统一入口 `plugins/<id>/src/index.ts`；内置插件为 `plugins/builtin-background`、`plugins/builtin-search`、`plugins/builtin-nav`、`plugins/builtin-login`。
+- 构建：`npm run build:plugins`（或 `node scripts/build-plugins.mjs [--watch] [--source <dir>] [--out <dir>]`）。默认将浏览器产物写入 `web/public/plugins/<id>.js`，服务端产物写入 `dist/backend-plugins/<id>.mjs`；指定 `--out <dir>` 时统一输出到 `<dir>/<id>/client.js` 与 `<dir>/<id>/server.mjs`，可直接配合仓库索引 `"dir"` 分发。
+- 构建期会自动对 `src/index.ts` 做 AST 级双端拆分与死代码/未使用导入消除；共享代码可放在同目录模块或从 `@shared` 导入（构建时打包）。
 - 插件不得读写 `localStorage` 以外的浏览器持久层；需要核心持久化的配置走 `ctx.setConfig` 或 `data.settings`，导航数据走 `ctx.data.nav`。自有设置页等其他数据按需存放：仅当前浏览器使用 `localStorage`（键名以插件 ID 为前缀）；需要跨浏览器时声明 `data.storage`，通过 `ctx.data.storage` 存于服务端，不写入核心设置数据。
 
 ## 11. 仓库分发

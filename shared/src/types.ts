@@ -568,6 +568,8 @@ export interface InstallResult {
 export interface RepositoryIndexItem {
   /** 插件 ID，必须与插件清单一致。 */
   id: string;
+  /** 统一插件目录相对路径；自动识别目录内 `client.js`/`index.js`、`server.mjs` 与 `plugin.json`。 */
+  dir?: string;
   /** 入口文件相对路径（`.js`/`.mjs`）。 */
   entry?: string;
   /** 服务端 Node ESM 入口。可单独使用或与浏览器入口并存。 */

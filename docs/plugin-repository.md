@@ -4,17 +4,21 @@
 
 ## 1. 仓库布局
 
+推荐为每个插件使用统一产物目录（`node scripts/build-plugins.mjs --out dist`）：
+
 ```
 <仓库根目录>/
 ├─ startpage-plugins.json   仓库索引，必需
 └─ dist/
-   ├─ clock.js              插件入口（.js / .mjs）
-   └─ plugin.json           展示信息，可选
+   └─ my-plugin/
+      ├─ client.js          浏览器产物（有浏览器钩子时自动生成）
+      ├─ server.mjs         服务端产物（有 server 钩子时自动生成）
+      └─ plugin.json        展示信息，可选
 ```
 
 - 索引文件固定在仓库根目录，文件名不可更改。
-- 入口与信息文件使用仓库内相对路径，可位于任意子目录。
-- 浏览器入口是单文件自包含 ES 模块；后端入口可使用仓库内相对 ESM 导入。装载要求见 [插件协议](./plugin-protocol.md)。
+- 在 `startpage-plugins.json` 中使用 `"dir": "dist/my-plugin"` 即可自动识别目录内的 `client.js`/`client.mjs`/`index.js`/`index.mjs`、`server.mjs`/`server.js` 与 `plugin.json`。
+- 也兼容分别声明 `"entry"` 与 `"backend"` 的旧式布局；浏览器入口是单文件自包含 ES 模块，后端入口可使用仓库内相对 ESM 导入。装载要求见 [插件协议](./plugin-protocol.md)。
 
 ## 2. 仓库索引
 
@@ -29,8 +33,7 @@
   "plugins": [
     {
       "id": "ext-clock",
-      "entry": "dist/clock.js",
-      "backend": "dist/clock-server.mjs",
+      "dir": "dist/ext-clock",
       "name": "时钟",
       "description": "在桌面显示时钟",
       "version": "1.2.0",
@@ -40,8 +43,7 @@
       "tags": ["工具"],
       "prerequisites": [
         { "id": "ext-calendar", "name": "日历", "url": "https://example.com/calendar" }
-      ],
-      "info": "dist/meta.json"
+      ]
     }
   ]
 }
@@ -62,8 +64,9 @@
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `id` | 是 | 小写 kebab-case（1–64 字符），必须与插件清单 `manifest.id` 一致 |
-| `entry` | 二选一 | 浏览器入口的相对路径，以 `.js` 或 `.mjs` 结尾 |
-| `backend` | 二选一 | 后端 Node ESM 入口的相对路径，以 `.js` 或 `.mjs` 结尾；可与 `entry` 同时声明 |
+| `dir` | 与 `entry`/`backend` 互斥 | 统一插件目录的相对路径；自动探测 `client.js`/`index.js`、`server.mjs` 与 `plugin.json` |
+| `entry` | 兼容写法 | 浏览器入口的相对路径，以 `.js` 或 `.mjs` 结尾 |
+| `backend` | 兼容写法 | 后端 Node ESM 入口的相对路径，以 `.js` 或 `.mjs` 结尾；可与 `entry` 同时声明 |
 | `name` | 否 | 展示名称，不超过 64 字符 |
 | `description` | 否 | 说明，不超过 500 字符 |
 | `version` | 否 | 版本号，不超过 32 字符 |
@@ -74,9 +77,9 @@
 | `prerequisites` | 否 | [前置插件列表](./plugin-protocol.md#前置插件)。也可声明在 `plugin.json`，供拉取仓库时读取。 |
 | `info` | 否 | 自定义信息文件路径，以 `.json` 结尾；缺省为入口同目录的 `plugin.json` |
 
-- 同一索引内 `id` 与用于选择安装的入口路径（`entry`，仅后端插件则为 `backend`）均不得重复。
-- `entry` 与 `backend` 都必须为仓库内的 POSIX 相对路径：不得以 `/` 开头，不得包含 `..`、反斜杠、查询串或片段。
-- 索引声明的入口文件必须存在，否则仓库校验失败。
+- 同一索引内 `id` 与用于选择安装的入口路径（`dir`，或 `entry` / `backend`）均不得重复；`dir` 不能与 `entry`/`backend` 同时声明。
+- `dir`、`entry` 与 `backend` 都必须为仓库内的 POSIX 相对路径：不得以 `/` 开头，不得包含 `..`、反斜杠、查询串或片段。
+- 索引声明的目录或入口文件必须存在，否则仓库校验失败。
 
 ## 3. 展示信息
 
@@ -117,7 +120,7 @@ https://github.com/user/startpage-plugins#v1.2.0
 
 1. 服务端临时拉取仓库，读取索引与展示信息，清理临时目录后返回候选列表。
 2. 浏览器提交勾选的入口路径；服务端重新取得预览时的提交。浏览器入口镜像为同源资源；后端入口及其相对依赖保存在私有目录。
-3. 有浏览器入口时，浏览器装载模块并校验清单 `id`；仅后端插件使用仓库索引展示信息建立清单快照，服务端启动时校验后端清单。
+3. 有浏览器入口时，浏览器装载模块并校验清单 `id`；仅后端插件在安装时也会由服务端读取其真实 `manifest`（含 `settings` 设置契约）并与仓库展示信息合并。
 4. 浏览器将 `{ id, enabled, source, entry?, backend?, manifest, info, origin }` 经 `PUT /api/plugins` 持久化。
 5. 若已安装成功的插件声明了前置，设置页显示一次提示弹窗，可直接打开前置插件的获取链接；安装无需等待确认。
 

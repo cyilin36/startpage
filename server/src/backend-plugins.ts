@@ -7,9 +7,15 @@ import { mergeSettingsData, schemaHasSecretFields, splitSettingsBySecret, valida
 import type { BackendHandler, BackendPluginContext, BackendPluginModule, PluginConfig, PluginEntry, PluginManifest } from '@shared';
 import type { DataStore } from './store';
 
+interface ResolvedBackendModule {
+  manifest: PluginManifest;
+  mount(ctx: BackendPluginContext): void | Promise<void>;
+  unmount?(): void | Promise<void>;
+}
+
 interface Running {
   entry: string;
-  module: BackendPluginModule;
+  module: ResolvedBackendModule;
   routes: Map<string, BackendHandler>;
   cleanups: Array<() => void | Promise<void>>;
   configSignature: string;
@@ -47,14 +53,33 @@ export class BackendPlugins {
     return checked.value;
   }
 
-  private async loadModule(backendPath: string): Promise<BackendPluginModule> {
+  private async loadModule(backendPath: string): Promise<ResolvedBackendModule> {
     const target = path.resolve(backendPath);
     const metadata = await stat(target);
     if (!metadata.isFile()) throw new Error(`后端入口不是文件：${target}`);
     const imported: unknown = await import(`${pathToFileURL(target).href}?v=${metadata.mtimeMs}`);
     const candidate = (imported as { default?: BackendPluginModule }).default;
-    if (!candidate || typeof candidate.mount !== 'function') throw new Error('后端模块缺少默认导出 mount(ctx)');
-    return candidate;
+    if (!candidate) throw new Error('后端模块缺少默认导出');
+    if (candidate.server && typeof candidate.server.mount === 'function') {
+      const serverHooks = candidate.server;
+      const mount = serverHooks.mount.bind(serverHooks);
+      const unmount = typeof serverHooks.unmount === 'function' ? serverHooks.unmount.bind(serverHooks) : undefined;
+      return {
+        manifest: candidate.manifest,
+        mount,
+        ...(unmount ? { unmount } : {}),
+      };
+    }
+    if (typeof candidate.mount === 'function') {
+      const mount = candidate.mount.bind(candidate);
+      const unmount = typeof candidate.unmount === 'function' ? candidate.unmount.bind(candidate) : undefined;
+      return {
+        manifest: candidate.manifest,
+        mount,
+        ...(unmount ? { unmount } : {}),
+      };
+    }
+    throw new Error('后端模块缺少默认导出 server.mount(ctx) 或 mount(ctx)');
   }
 
   private async reconcile(): Promise<void> {

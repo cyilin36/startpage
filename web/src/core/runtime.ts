@@ -181,7 +181,7 @@ export class PluginRuntime {
 
     try {
       const ctx = this.createContext();
-      await this.module.mount(layer.container, ctx);
+      await this.module.mount?.(layer.container, ctx);
     } catch (error) {
       if (generation !== this.mountGeneration) return;
       this.degrade(error, 'degraded');
