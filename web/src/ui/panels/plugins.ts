@@ -815,7 +815,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       row.meta.appendChild(base);
     }
     if (plugin.hasNavWriteLock) {
-      const lock = el('span', 'sp-badge sp-badge-warn', 'data.nav 写权');
+      const lock = el('span', 'sp-badge sp-badge-info', 'data.nav 读写');
       lock.dataset.role = 'nav-lock';
       row.meta.appendChild(lock);
     }

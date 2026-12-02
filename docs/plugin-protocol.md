@@ -166,22 +166,23 @@ interface PluginContext {
 
 ### 6.2 权限挂载 `data.nav`
 
-`data.nav` 不是区域标识，而是导航数据读写**权限**：插件在清单 `permissions` 中声明后即可通过 `ctx.data.nav` 读取数据并申请写入；写权由启用且挂载该权限的插件中最后加载者独占。
+`data.nav` 不是区域标识，而是导航数据读写**权限**：任意已启用且在清单 `permissions` 中声明 `data.nav` 的插件（含服务端后端插件 `ctx.nav`）均可协作读写导航数据；服务端通过 `baseNav` 乐观锁防止并发覆盖。
 
 ```ts
 interface NavDataAccess {
-  read(): NavData;                                  // 始终可读
-  write(next: NavData): Promise<NavWriteResult>;    // 仅写权持有者可用
+  read(): NavData;                                                               // 始终可读
+  write(next: NavData): Promise<NavWriteResult>;                                 // 声明 data.nav 即可写
+  update(updater: (current: NavData) => NavData | null | undefined): Promise<NavWriteResult>; // 原子更新，409 自动重试
   canWrite(): boolean;
-  getWriteLockHolder(): string | null;
   onChange(listener: () => void): () => void;
 }
 ```
 
-- 在**启用且声明 `data.nav`** 的插件中，只有列表顺序最靠后（最后加载）的一个持有写入权。
-- 其余声明插件自动降级为只读，`write` 返回 `{ ok: false, reason: 'no-write-lock' }`。
+- 所有**启用且声明 `data.nav`** 的插件均可写入，不再由单一插件独占锁死；未声明该权限的插件调用 `write`/`update` 返回 `{ ok: false, reason: 'no-permission' }`。
+- 多插件协作时推荐使用 `update(fn)`：在最新快照上增量修改，遇并发冲突自动重试。
 - 写入前核心以 `validateNavData` 校验；非法数据返回 `{ ok: false, reason: 'invalid-data' }`。
 - 写入成功后，宿主通知所有订阅者。
+- 后端插件同样可在 `server.mount(ctx)` 中使用 `ctx.nav.read()` / `ctx.nav.write()` / `ctx.nav.update()`（写入同样要求声明 `data.nav` 权限）。
 
 导航数据结构、多环境回退与图标规则见 [`architecture.md`](./architecture.md#6-导航数据)。
 

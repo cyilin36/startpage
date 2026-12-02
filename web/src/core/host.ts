@@ -294,7 +294,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       identifiers: this.identifiersFor(entry),
       permissions: [...(manifest?.permissions ?? [])],
       state: runtime?.state ?? (entry.enabled ? 'idle' : 'disabled'),
-      hasNavWriteLock: entry.enabled && conflicts.navWriteLockHolder === entry.id,
+      hasNavWriteLock: entry.enabled && conflicts.navMounters.includes(entry.id),
       hasSettingsStyleWriteLock:
         entry.enabled && conflicts.settingsStyleWriteLockHolder === entry.id,
       baseLayer: isBaseLayerPlugin(entry.id),
@@ -1063,7 +1063,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       : cloneNavData(createDefaultNav());
   }
 
-  private async persistNav(next: NavData) {
+  private async persistNav(next: NavData): Promise<{ ok: boolean; conflict?: boolean; error?: string; details?: string[] }> {
     const base = this.getNav();
     try {
       return await this.request(() => this.api.putNav(next, base));
@@ -1071,13 +1071,13 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       if (error instanceof ApiError && error.status === 409) {
         const state = await this.request(() => this.api.getState());
         this.commitNav(state.nav);
-        return { ok: false, error: '导航数据已更新，请核对后重新保存' };
+        return { ok: false, conflict: true, error: '导航数据已更新，请核对后重新保存' };
       }
       throw error;
     }
   }
 
-  /** 系统层写入不受插件写权限制。 */
+  /** 系统层写入不受插件权限限制。 */
   async writeNav(nav: NavData): Promise<{ ok: boolean; error?: string }> {
     const validation = validateNavData(nav);
     if (!validation.ok) {
@@ -1095,13 +1095,13 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     }
   }
 
-  /** 插件写入：先判定写权归属，再由持有者写入并广播。 */
+  /** 插件写入：任意已启用且声明 `data.nav` 权限的插件均可协作写入。 */
   async writeNavAs(pluginId: string, next: NavData): Promise<NavWriteResult> {
-    const holder = this.currentConflicts().navWriteLockHolder;
-    const decision = decideNavWrite(pluginId, holder, next);
+    const mounters = this.currentConflicts().navMounters;
+    const decision = decideNavWrite(pluginId, mounters, next);
     if (!decision.ok) {
-      return decision.reason === 'no-write-lock'
-        ? { ok: false, reason: 'no-write-lock' }
+      return decision.reason === 'no-permission'
+        ? { ok: false, reason: 'no-permission', message: decision.message }
         : { ok: false, reason: 'invalid-data', message: decision.message };
     }
     try {
@@ -1109,7 +1109,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       if (!response.ok) {
         return {
           ok: false,
-          reason: 'network',
+          reason: response.conflict ? 'conflict' : 'network',
           message: response.error ?? response.details?.join('；') ?? '导航数据写入失败',
         };
       }
@@ -1120,8 +1120,26 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     }
   }
 
+  /** 插件原子更新导航：基于最新快照执行更新，遇到服务端 409 并发冲突自动重试。 */
+  async updateNavAs(
+    pluginId: string,
+    updater: (current: NavData) => NavData | null | undefined,
+  ): Promise<NavWriteResult> {
+    const mounters = this.currentConflicts().navMounters;
+    if (!mounters.includes(pluginId)) {
+      return { ok: false, reason: 'no-permission', message: '未声明 data.nav 权限' };
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const next = updater(this.getNav());
+      if (!next) return { ok: true };
+      const result = await this.writeNavAs(pluginId, next);
+      if (result.ok || result.reason !== 'conflict') return result;
+    }
+    return { ok: false, reason: 'conflict', message: '导航数据并发冲突，请稍后重试' };
+  }
+
   canWriteNav(pluginId: string): boolean {
-    return this.currentConflicts().navWriteLockHolder === pluginId;
+    return this.currentConflicts().navMounters.includes(pluginId);
   }
 
   getNavWriteLockHolder(): string | null {

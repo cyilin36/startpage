@@ -3,9 +3,30 @@ import { stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { mergeSettingsData, schemaHasSecretFields, splitSettingsBySecret, validateManifest } from '@shared';
-import type { BackendHandler, BackendPluginContext, BackendPluginModule, PluginConfig, PluginEntry, PluginManifest } from '@shared';
+import {
+  DATA_NAV_PERMISSION,
+  cloneNavData,
+  mergeSettingsData,
+  schemaHasSecretFields,
+  splitSettingsBySecret,
+  validateManifest,
+  validateNavData,
+} from '@shared';
+import type {
+  BackendHandler,
+  BackendPluginContext,
+  BackendPluginModule,
+  NavData,
+  NavWriteResult,
+  PluginConfig,
+  PluginEntry,
+  PluginManifest,
+} from '@shared';
 import type { DataStore } from './store';
+
+const importRuntimeModule = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<unknown>;
 
 interface ResolvedBackendModule {
   manifest: PluginManifest;
@@ -57,7 +78,7 @@ export class BackendPlugins {
     const target = path.resolve(backendPath);
     const metadata = await stat(target);
     if (!metadata.isFile()) throw new Error(`后端入口不是文件：${target}`);
-    const imported: unknown = await import(`${pathToFileURL(target).href}?v=${metadata.mtimeMs}`);
+    const imported: unknown = await importRuntimeModule(`${pathToFileURL(target).href}?mtime=${Math.trunc(metadata.mtimeMs)}-${metadata.size}`);
     const candidate = (imported as { default?: BackendPluginModule }).default;
     if (!candidate) throw new Error('后端模块缺少默认导出');
     if (candidate.server && typeof candidate.server.mount === 'function') {
@@ -122,6 +143,8 @@ export class BackendPlugins {
 
   private context(entry: PluginEntry, config: PluginConfig, running: Running): BackendPluginContext {
     const id = entry.id;
+    const permissions = running.module.manifest.permissions ?? entry.manifest?.permissions ?? [];
+    const canWriteNav = permissions.includes(DATA_NAV_PERMISSION);
     return {
       pluginId: id,
       manifest: running.module.manifest,
@@ -143,6 +166,34 @@ export class BackendPlugins {
             data: publicData,
           };
         });
+      },
+      nav: {
+        canWrite: () => canWriteNav,
+        read: () => cloneNavData(this.store.getState().nav),
+        write: async (next: NavData): Promise<NavWriteResult> => {
+          if (!canWriteNav) return { ok: false, reason: 'no-permission', message: '未声明 data.nav 权限' };
+          const check = validateNavData(next);
+          if (!check.ok) return { ok: false, reason: 'invalid-data', message: check.errors.join('；') };
+          await this.store.updateState(draft => {
+            draft.nav = check.value;
+          });
+          return { ok: true };
+        },
+        update: async (updater): Promise<NavWriteResult> => {
+          if (!canWriteNav) return { ok: false, reason: 'no-permission', message: '未声明 data.nav 权限' };
+          let validationError: string | null = null;
+          await this.store.updateState(draft => {
+            const next = updater(cloneNavData(draft.nav));
+            if (!next) return;
+            const check = validateNavData(next);
+            if (!check.ok) {
+              validationError = check.errors.join('；');
+              return;
+            }
+            draft.nav = check.value;
+          });
+          return validationError ? { ok: false, reason: 'invalid-data', message: validationError } : { ok: true };
+        },
       },
       storage: {
         read: () => this.store.readPluginStorage(id),

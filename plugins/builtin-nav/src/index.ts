@@ -374,7 +374,7 @@ class NavPlugin {
     try {
       const result = await this.ctx.data.nav.write(nav);
       if (result.ok) { this.render(); return; }
-      if (result.reason === 'no-write-lock') { this.writeDenied = true; this.render(); }
+      if (result.reason === 'no-write-lock' || result.reason === 'no-permission') { this.writeDenied = true; this.render(); }
       return navWriteErrorMessage(result, this.ctx.data.nav.getWriteLockHolder());
     } catch (error) {
       this.ctx.log('builtin-nav: 导航写入异常', error);

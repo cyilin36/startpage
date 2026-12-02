@@ -21,7 +21,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-panel-desc',
-      '启用中的多个插件声明同一区域标识时在此提示；`data.nav` 与 `style.settings` 属于权限挂载，按最后加载者独占写权。',
+      '启用中的多个插件声明同一区域标识时在此提示；声明 `data.nav` 权限的插件均可协作读写导航数据。',
     ),
   );
   head.append(headText);
@@ -31,7 +31,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
 
   function refresh(state: HostState): void {
     body.replaceChildren();
-    const { conflicts, navMounters, navWriteLockHolder } = state.conflicts;
+    const { conflicts, navMounters } = state.conflicts;
     const { settingsStyleMounters, settingsStyleWriteLockHolder } = state.conflicts;
 
     if (conflicts.length === 0) {
@@ -78,7 +78,7 @@ export function createConflictsPanel(ctx: UiContext): Panel {
       el(
         'p',
         'sp-section-desc',
-        'data.nav 是导航数据读写权限，挂载后可读取，写入权由最后加载的挂载者独占。',
+        'data.nav 是导航数据读写权限；所有已启用且声明该权限的插件均可协作读写，服务端通过乐观锁防并发覆盖。',
       ),
     );
 
@@ -87,18 +87,11 @@ export function createConflictsPanel(ctx: UiContext): Panel {
         el('p', 'sp-nav-owner sp-muted', '当前没有启用插件挂载 data.nav。'),
       );
     } else {
-      const holder = el('p', 'sp-nav-owner');
-      holder.append(
-        document.createTextNode('当前写权持有者：'),
-        el('strong', undefined, pluginName(state.plugins, navWriteLockHolder ?? '')),
-        document.createTextNode(`（${navWriteLockHolder ?? ''}）`),
+      const mounters = el('p', 'sp-nav-owner');
+      mounters.append(
+        document.createTextNode('可读写导航数据的启用插件：'),
+        el('strong', undefined, navMounters.map((id) => pluginName(state.plugins, id)).join('、')),
       );
-      permissionSection.appendChild(holder);
-
-      const mounters = el('p', 'sp-nav-claimants');
-      mounters.textContent = `已挂载 data.nav 的启用插件（按顺序）：${navMounters
-        .map((id) => pluginName(state.plugins, id))
-        .join('、')}。排序最靠后者持有写权。`;
       permissionSection.appendChild(mounters);
     }
 

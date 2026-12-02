@@ -11,7 +11,7 @@ export type BaseIdentifier = (typeof BASE_IDENTIFIERS)[number];
 
 /**
  * 导航数据权限挂载点。它不是区域标识，而是数据权限：
- * 挂载该权限的插件可以读取导航数据并申请写入（写权由最后加载的挂载者独占）。
+ * 挂载该权限的启用插件均可读写导航数据（多插件协作读写，服务端通过乐观锁防并发覆盖）。
  */
 export const DATA_NAV_PERMISSION = 'data.nav';
 export type NavPermission = typeof DATA_NAV_PERMISSION;
@@ -549,7 +549,7 @@ export type NavWriteResult =
   | { ok: true }
   | {
       ok: false;
-      reason: 'no-write-lock' | 'invalid-data' | 'network';
+      reason: 'no-permission' | 'no-write-lock' | 'invalid-data' | 'conflict' | 'network';
       message?: string;
     };
 

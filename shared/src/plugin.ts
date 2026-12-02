@@ -34,13 +34,15 @@ export interface EventBus {
 
 /** `data.nav` 受控读写接口。 */
 export interface NavDataAccess {
-  /** 读取当前导航数据。始终可读，不依赖写权。 */
+  /** 读取当前导航数据。始终可读，不依赖写权限。 */
   read(): NavData;
-  /** 写入导航数据。仅当前写权持有者可用，其余插件写入被拒绝。 */
+  /** 整体写入导航数据。任意已启用且声明 `data.nav` 权限的插件均可写入。 */
   write(next: NavData): Promise<NavWriteResult>;
-  /** 当前插件是否持有写权。 */
+  /** 基于最新导航数据执行原子更新；遇并发冲突自动重试，返回 null/undefined 时跳过写入。 */
+  update(updater: (current: NavData) => NavData | null | undefined): Promise<NavWriteResult>;
+  /** 当前插件是否拥有导航写入权限（已启用且声明 `data.nav`）。 */
   canWrite(): boolean;
-  /** 当前写权持有者插件 ID。 */
+  /** @deprecated 已取消独占写权锁；保留用于兼容，返回排序最靠后的已挂载插件 ID。 */
   getWriteLockHolder(): string | null;
   /** 导航数据变更订阅。 */
   onChange(listener: () => void): () => void;
@@ -174,12 +176,25 @@ export type PluginUnmountReason = 'disable' | 'uninstall' | 'reload' | 'shutdown
 /** Trusted server-side plugin API. Node built-ins and installed packages are available normally. */
 export type BackendHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => void | Promise<void>;
 
+export interface BackendNavAccess {
+  /** 读取当前导航数据副本。 */
+  read(): NavData;
+  /** 整体写入导航数据（需声明 `data.nav` 权限）。 */
+  write(next: NavData): Promise<NavWriteResult>;
+  /** 在服务端状态事务内基于最新导航数据执行原子更新（需声明 `data.nav` 权限）。 */
+  update(updater: (current: NavData) => NavData | null | undefined): Promise<NavWriteResult>;
+  /** 当前后端插件是否拥有导航写入权限。 */
+  canWrite(): boolean;
+}
+
 export interface BackendPluginContext {
   readonly pluginId: string;
   readonly manifest: PluginManifest;
   /** Unified plugin configuration (public settings merged with server-only secret fields). */
   readonly config: Readonly<PluginConfig>;
   setConfig(patch: PluginConfig): Promise<void>;
+  /** 导航数据读写接口（写入需声明 `data.nav` 权限）。 */
+  readonly nav: BackendNavAccess;
   readonly storage: {
     read(): Promise<PluginStorageDocument | null>;
     write(data: PluginConfig): Promise<PluginStorageDocument>;

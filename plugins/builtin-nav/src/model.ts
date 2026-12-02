@@ -378,8 +378,12 @@ export function navWriteErrorMessage(
 ): string {
   if (result.ok) return '';
   switch (result.reason) {
+    case 'no-permission':
+      return result.message ? `导航写入被拒绝：${result.message}` : '导航写入被拒绝：缺少 data.nav 权限';
     case 'no-write-lock':
       return `导航写入被拒绝：写权由「${holderLabel(holderId)}」持有`;
+    case 'conflict':
+      return result.message ?? '导航数据已被其他操作修改，请核对后重新保存';
     case 'invalid-data':
       return result.message
         ? `导航数据校验未通过：${result.message}`

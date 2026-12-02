@@ -51,6 +51,10 @@ export interface RuntimeEnvironment {
   saveConfig(pluginId: string, patch: PluginConfig): Promise<void>;
   getNav(): NavData;
   writeNavAs(pluginId: string, next: NavData): Promise<NavWriteResult>;
+  updateNavAs(
+    pluginId: string,
+    updater: (current: NavData) => NavData | null | undefined,
+  ): Promise<NavWriteResult>;
   canWriteNav(pluginId: string): boolean;
   getNavWriteLockHolder(): string | null;
   onNavChange(listener: () => void): () => void;
@@ -380,6 +384,7 @@ export class PluginRuntime {
         nav: {
           read: () => this.env.getNav(),
           write: (next: NavData) => this.env.writeNavAs(pluginId, next),
+          update: (updater) => this.env.updateNavAs(pluginId, updater),
           canWrite: () => this.env.canWriteNav(pluginId),
           getWriteLockHolder: () => this.env.getNavWriteLockHolder(),
           onChange: (listener: () => void) => {
