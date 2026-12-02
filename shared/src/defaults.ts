@@ -46,7 +46,8 @@ export function createDefaultSettings(): SettingsData {
 }
 
 /**
- * 强制基础层不变式：基础层插件始终存在、启用，并按固定顺序位于列表最底层；
+ * 强制基础层不变式：基础层插件始终存在并按固定顺序位于列表最底层，不可卸载；
+ * 首次补齐时默认启用，已存在时尊重用户设置的启用/禁用状态（安全模式仍可强制拉起）。
  * 扩展插件保持原有相对顺序排在其后。
  */
 export function ensureBaseLayerPlugins(plugins: readonly PluginEntry[]): PluginEntry[] {
@@ -57,7 +58,7 @@ export function ensureBaseLayerPlugins(plugins: readonly PluginEntry[]): PluginE
     if (!descriptor) throw new Error(`缺少内置插件定义：${id}`);
     const entry: PluginEntry = {
       id,
-      enabled: true,
+      enabled: existing ? existing.enabled : true,
       source: 'builtin',
       entry: descriptor.entry,
     };

@@ -316,10 +316,12 @@ export class PluginRuntime {
       hint: missing
         ? '插件入口不可达或模块校验失败，列表已保留占位，可重试或卸载。'
         : '该插件已被隔离，不影响其他插件与系统层。',
-      actions: isBaseLayerPlugin(this.id) ? [] : [
-        { label: '禁用', onClick: () => this.env.disablePlugin(this.id) },
-        { label: '卸载', danger: true, onClick: () => this.env.uninstallPlugin(this.id) },
-      ],
+      actions: isBaseLayerPlugin(this.id)
+        ? [{ label: '禁用', onClick: () => this.env.disablePlugin(this.id) }]
+        : [
+            { label: '禁用', onClick: () => this.env.disablePlugin(this.id) },
+            { label: '卸载', danger: true, onClick: () => this.env.uninstallPlugin(this.id) },
+          ],
     });
   }
 

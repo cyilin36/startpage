@@ -58,8 +58,21 @@ export function createRecoveryPanel(ctx: UiContext): Panel {
   safeRow.append(safeText, safeSwitch);
   safeSection.appendChild(safeRow);
 
+  const restoreBaseActions = el('div', 'sp-row');
+  restoreBaseActions.style.marginTop = '12px';
+  const restoreBaseButton = el('button', 'sp-btn sp-btn-sm', '恢复启用全部基础插件');
+  restoreBaseButton.type = 'button';
+  restoreBaseButton.dataset.action = 'restore-base-plugins';
+  const restoreBaseHint = el('span', 'sp-muted', '');
+  restoreBaseActions.append(restoreBaseButton, restoreBaseHint);
+  safeSection.appendChild(restoreBaseActions);
+
   safeToggle.addEventListener('change', () => {
     void runSafeMode(safeToggle.checked);
+  });
+
+  restoreBaseButton.addEventListener('click', () => {
+    void runRestoreBasePlugins();
   });
 
   // ── 运行信息 ─────────────────────────────────────────────────────────
@@ -133,6 +146,24 @@ export function createRecoveryPanel(ctx: UiContext): Panel {
   logoutSection.appendChild(logoutButton);
 
   element.append(head, status, safeSection, infoSection, passwordSection, logoutSection);
+
+  async function runRestoreBasePlugins(): Promise<void> {
+    const disabledBase = host.getState().plugins.filter((plugin) => plugin.baseLayer && !plugin.enabled);
+    if (disabledBase.length === 0) return;
+    setBusy(restoreBaseButton, true, '恢复中…');
+    try {
+      for (const plugin of disabledBase) {
+        await host.setEnabled(plugin.id, true);
+      }
+      setStatus(`已重新启用 ${disabledBase.length} 个基础插件。`, 'success');
+      ctx.toast('已恢复启用全部基础插件', 'success');
+      ctx.refresh();
+    } catch (error) {
+      setStatus(`恢复基础插件失败：${messageOf(error)}`, 'error');
+    } finally {
+      setBusy(restoreBaseButton, false);
+    }
+  }
 
   async function runSafeMode(enabled: boolean): Promise<void> {
     safeToggle.disabled = true;
@@ -213,6 +244,10 @@ export function createRecoveryPanel(ctx: UiContext): Panel {
     safeToggle.checked = safeMode;
     safeToggle.disabled = false;
     safeState.textContent = safeMode ? '已开启' : '已关闭';
+    const disabledBaseCount = state.plugins.filter((plugin) => plugin.baseLayer && !plugin.enabled).length;
+    restoreBaseButton.disabled = disabledBaseCount === 0;
+    restoreBaseHint.textContent =
+      disabledBaseCount > 0 ? `当前有 ${disabledBaseCount} 个基础插件处于禁用状态` : '全部基础插件均已启用';
     versionValue.textContent = state.version || '未知';
     authRequiredValue.textContent = state.auth.required
       ? '已启用，访问需要密码'

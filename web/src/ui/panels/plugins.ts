@@ -68,7 +68,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   const headText = el('div');
   headText.append(
     el('h3', 'sp-panel-title', '插件管理'),
-    el('p', 'sp-panel-desc', '背景、搜索、导航和登录页固定在底层。扩展插件可调整顺序，序号越大优先级越高。'),
+    el('p', 'sp-panel-desc', '背景、搜索、导航和登录页固定在底层且不可卸载，平时可自由开关（安全模式始终可拉起兜底）。扩展插件可调整顺序，序号越大优先级越高。'),
   );
   const sortToggle = el('div', 'sp-sort-toggle');
   sortToggle.setAttribute('role', 'group');
@@ -823,9 +823,8 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.error.hidden = !plugin.error;
     row.error.textContent = plugin.error ? `错误：${plugin.error.message}` : '';
 
-    row.toggle.checked = plugin.baseLayer ? true : plugin.enabled;
-    // 基础层插件必须保持启用，不可在界面禁用。
-    row.toggle.disabled = plugin.baseLayer;
+    row.toggle.checked = plugin.enabled;
+    row.toggle.disabled = false;
     row.toggle.setAttribute(
       'aria-label',
       `${plugin.enabled ? '禁用' : '启用'}插件 ${plugin.name || plugin.id}`,
@@ -850,7 +849,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.update.setAttribute('aria-label', `更新插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
     row.reload.setAttribute('aria-label', `重启插件 ${plugin.name || plugin.id}`);
-    // 基础层插件固定存在，不可禁用或卸载。
+    // 基础层插件固定存在，不可卸载。
     row.uninstall.hidden = plugin.baseLayer;
     row.uninstall.setAttribute('aria-label', `卸载插件 ${plugin.name || plugin.id}`);
   }

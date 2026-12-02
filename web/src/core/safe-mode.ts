@@ -45,19 +45,16 @@ export function resolveSafeMode(
   return readSafeModeStorage(storage) || readSafeModeQuery(search);
 }
 
-/** 计算本次应当装载的插件（启用，且安全模式下仅内置基础层插件）。 */
+/** 计算本次应当装载的插件（正常模式按启用态；安全模式下强制仅装载内置基础层插件）。 */
 export function filterActivePlugins(
   plugins: readonly PluginEntry[],
   options: { safeMode: boolean },
 ): PluginEntry[] {
-  return plugins.filter(
-    (plugin) =>
-      plugin.enabled && (!options.safeMode || isSafeModePlugin(plugin.id)),
-  );
+  return plugins.filter((plugin) => shouldLoadPlugin(plugin, options.safeMode));
 }
 
-/** 单个插件是否应被装载。 */
+/** 单个插件是否应被装载：安全模式下无视禁用状态，强制仅装载内置基础层插件以保障抢救能力。 */
 export function shouldLoadPlugin(entry: PluginEntry, safeMode: boolean): boolean {
-  if (!entry.enabled) return false;
-  return !safeMode || isSafeModePlugin(entry.id);
+  if (safeMode) return isSafeModePlugin(entry.id);
+  return entry.enabled;
 }

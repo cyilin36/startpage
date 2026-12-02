@@ -364,7 +364,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private applyServerState(state: ServerState): void {
     if (this.phase === 'auth-required') return; // 丢弃锁屏前发出的请求的迟到响应。
     const orderedPlugins = reorderPlugins(
-      state.plugins.map((entry) => (isBaseLayerPlugin(entry.id) ? { ...entry, enabled: true } : entry)),
+      state.plugins,
       state.plugins.map((entry) => entry.id),
     );
     this.serverState = {
@@ -606,8 +606,6 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   async setEnabled(pluginId: string, enabled: boolean): Promise<void> {
     const state = this.requireState();
     if (!state.plugins.some((plugin) => plugin.id === pluginId)) return;
-    // 基础层插件必须保持启用，禁用请求直接忽略。
-    if (isBaseLayerPlugin(pluginId)) return;
     const plugins = state.plugins.map((plugin) =>
       plugin.id === pluginId ? { ...plugin, enabled } : plugin,
     );
@@ -1404,8 +1402,11 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   private activeEntries(): PluginEntry[] {
     if (this.phase === 'auth-required') {
-      const candidates = this.auth.loginPlugins ?? createDefaultPlugins().filter(entry => this.identifiersFor(entry).includes('login'));
-      return candidates.filter(entry => shouldLoadPlugin(entry, this.safeMode)).slice(-1);
+      const builtinLogin = createDefaultPlugins().filter(entry => this.identifiersFor(entry).includes('login'));
+      if (this.safeMode) return builtinLogin.slice(-1);
+      const candidates = this.auth.loginPlugins ?? builtinLogin;
+      const active = candidates.filter(entry => shouldLoadPlugin(entry, false)).slice(-1);
+      return active.length > 0 ? active : builtinLogin.slice(-1);
     }
     return (this.serverState?.plugins ?? []).filter(entry => entry.entry && shouldLoadPlugin(entry, this.safeMode) &&
       !this.identifiersFor(entry).includes('login'));

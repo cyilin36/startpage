@@ -696,7 +696,7 @@ async function routeRequest(
     if (method !== 'PUT') methodNotAllowed(['PUT']);
     const body = await readJsonBody(req);
     if (!isPlainObject(body)) throw new HttpError(400, '请求体必须是对象');
-    // 基础层插件始终存在、启用并固定在最底层；扩展插件按传入顺序写入 pluginOrder。
+    // 基础层插件始终存在并固定在最底层（保留启用/禁用状态）；扩展插件按传入顺序写入 pluginOrder。
     const plugins = ensureBaseLayerPlugins(validatePluginsInput(body.plugins));
     const state = await store.updateState((draft) => {
       const settings = normalizeSettingsData(
@@ -797,7 +797,7 @@ async function routeRequest(
       const state = await store.updateState((draft) => {
         const target = draft.plugins.findIndex((plugin) => plugin.id === id);
         if (target >= 0) draft.plugins[target] = patched;
-        // 基础层不变式：强制启用并回归固定顺序（忽略禁用请求）。
+        // 基础层不变式：保持固定底层存在，保留用户的启用/禁用状态。
         draft.plugins = ensureBaseLayerPlugins(draft.plugins);
       });
       sendJson(res, 200, state);

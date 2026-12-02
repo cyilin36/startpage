@@ -220,6 +220,24 @@ export class DataStore {
       result.push({ id, enabled, source: entry, entry,
         manifest: { id, name: manifest.name, version: manifest.version, identifiers: ['login'] } });
     }
+    // 兜底：若全部登录插件均被禁用，仍回退内置登录页，防止开启密码后无法登录。
+    if (result.length === 0) {
+      const builtinLogin = findBuiltin('builtin-login');
+      if (builtinLogin) {
+        result.push({
+          id: builtinLogin.id,
+          enabled: true,
+          source: 'builtin',
+          entry: builtinLogin.entry,
+          manifest: {
+            id: builtinLogin.id,
+            name: builtinLogin.name,
+            version: this.version,
+            identifiers: [builtinLogin.identifier],
+          },
+        });
+      }
+    }
     return result;
   }
 
