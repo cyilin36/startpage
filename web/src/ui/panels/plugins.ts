@@ -6,6 +6,7 @@
  */
 import { BUILTIN_PLUGINS, isBaseLayerPlugin, isRepositorySource, truncate } from '@shared';
 import type { HostState, PluginRuntimeView, RepositoryPreview } from '@shared';
+import { createPluginActionButton } from '../action-button';
 import type { Panel, Tone, UiContext } from '../context';
 import {
   el,
@@ -33,11 +34,14 @@ interface RowRefs {
   meta: HTMLElement;
   error: HTMLElement;
   toggle: HTMLInputElement;
+  settingsBtn: HTMLButtonElement;
   moveUp: HTMLButtonElement;
   moveDown: HTMLButtonElement;
   update: HTMLButtonElement;
   reload: HTMLButtonElement;
   uninstall: HTMLButtonElement;
+  customActions: HTMLElement;
+  customActionsSignature?: string;
 }
 
 /** 将 `draggedId` 移动到 `targetId` 之前或之后，返回新顺序；输入不合法时原样返回。 */
@@ -584,6 +588,9 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const toggleText = el('span', 'sp-switch-text', '启用');
     toggleLabel.append(toggle, slider, toggleText);
 
+    const settingsBtn = el('button', 'sp-btn sp-btn-sm', '设置');
+    settingsBtn.type = 'button';
+    settingsBtn.dataset.action = 'open-plugin-settings';
     const moveUp = el('button', 'sp-btn sp-btn-sm', '上移');
     moveUp.type = 'button';
     moveUp.dataset.action = 'move-up';
@@ -601,8 +608,10 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     const uninstall = el('button', 'sp-btn sp-btn-sm sp-btn-ghost', '卸载');
     uninstall.type = 'button';
     uninstall.dataset.action = 'uninstall';
+    const customActions = el('div', 'sp-plugin-custom-actions');
+    customActions.hidden = true;
 
-    actions.append(toggleLabel, moveUp, moveDown, update, reload, uninstall);
+    actions.append(toggleLabel, settingsBtn, moveUp, moveDown, update, reload, uninstall, customActions);
     main.append(titleLine, info, meta, chips, error, actions);
     root.append(handle, index, main);
 
@@ -617,15 +626,20 @@ export function createPluginsPanel(ctx: UiContext): Panel {
       meta,
       error,
       toggle,
+      settingsBtn,
       moveUp,
       moveDown,
       update,
       reload,
       uninstall,
+      customActions,
     };
 
     toggle.addEventListener('change', () => {
       void runToggle(rowState.plugin, toggle.checked);
+    });
+    settingsBtn.addEventListener('click', () => {
+      host.openSettings('plugin-settings', { pluginId: rowState.plugin.id });
     });
     moveUp.addEventListener('click', () => {
       // 倒序显示时，「上移」意味着层级升高（序号增大）。
@@ -849,9 +863,47 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     row.update.setAttribute('aria-label', `更新插件 ${plugin.name || plugin.id}`);
     row.reload.disabled = plugin.state === 'loading';
     row.reload.setAttribute('aria-label', `重启插件 ${plugin.name || plugin.id}`);
+    row.settingsBtn.hidden = !plugin.hasSettings;
+    row.settingsBtn.setAttribute('aria-label', `设置插件 ${plugin.name || plugin.id}`);
     // 基础层插件固定存在，不可卸载。
     row.uninstall.hidden = plugin.baseLayer;
     row.uninstall.setAttribute('aria-label', `卸载插件 ${plugin.name || plugin.id}`);
+
+    const rowActions = (plugin.actions ?? []).filter(
+      (action) => !action.placements || action.placements.includes('plugins-row'),
+    );
+    const actionsSig = JSON.stringify({ enabled: plugin.enabled, actions: rowActions });
+    if (row.customActionsSignature !== actionsSig) {
+      row.customActionsSignature = actionsSig;
+      row.customActions.replaceChildren(
+        ...rowActions.map((spec) =>
+          createPluginActionButton({
+            pluginId: plugin.id,
+            spec: plugin.enabled ? spec : { ...spec, disabled: true },
+            placement: 'plugins-row',
+            small: true,
+            host,
+            confirm: ctx.confirm,
+            toast: ctx.toast,
+            onStart: () => setStatus(`正在执行「${spec.label}」…`, 'info'),
+            onResult: (result) => {
+              if (result.message) {
+                setStatus(
+                  result.message,
+                  result.tone ?? (result.ok === false ? 'error' : 'info'),
+                );
+              } else if (result.ok !== false) {
+                setStatus(`已完成「${spec.label}」。`, 'success');
+              } else {
+                setStatus(`「${spec.label}」执行失败。`, 'error');
+              }
+            },
+            onError: (msg) => setStatus(`「${spec.label}」失败：${msg}`, 'error'),
+          }),
+        ),
+      );
+      row.customActions.hidden = rowActions.length === 0;
+    }
   }
 
   function refreshBuiltins(state: HostState): void {

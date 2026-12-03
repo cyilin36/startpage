@@ -17,6 +17,8 @@ import type {
   ImportMode,
   ImportResult,
   NavPackage,
+  PluginActionInvocation,
+  PluginActionResult,
   PluginConfig,
   PluginEntry,
   PluginManifest,
@@ -51,6 +53,7 @@ export interface StartpageApi {
   deletePlugin(id: string): Promise<ServerState>;
   putPluginConfig(id: string, config: PluginConfig, secrets?: PluginConfig): Promise<ServerState>;
   getPluginSecrets?(id: string): Promise<PluginConfig>;
+  invokePluginAction?(id: string, invocation: PluginActionInvocation): Promise<PluginActionResult>;
   reloadBackend?(id: string): Promise<void>;
   patchPluginSettings(id: string, patch: { enabled: boolean }): Promise<ServerState>;
   deletePluginSettings(id: string): Promise<ServerState>;

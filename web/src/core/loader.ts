@@ -68,18 +68,26 @@ export function extractPluginModule(imported: unknown): PluginModule {
       'manifest',
     );
   }
-  if (typeof candidate.mount !== 'function') {
-    throw new PluginLoadError('插件缺少 mount(container, ctx) 函数', 'module');
+  if (candidate.mount !== undefined && typeof candidate.mount !== 'function') {
+    throw new PluginLoadError('插件的 mount 必须是函数', 'module');
+  }
+  if (candidate.onAction !== undefined && typeof candidate.onAction !== 'function') {
+    throw new PluginLoadError('插件的 onAction 必须是函数', 'module');
   }
 
   return {
     manifest: manifestResult.value,
-    mount: candidate.mount as PluginModule['mount'],
+    ...(typeof candidate.mount === 'function'
+      ? { mount: candidate.mount as NonNullable<PluginModule['mount']> }
+      : {}),
     ...(typeof candidate.update === 'function'
       ? { update: candidate.update as NonNullable<PluginModule['update']> }
       : {}),
     ...(typeof candidate.unmount === 'function'
       ? { unmount: candidate.unmount as NonNullable<PluginModule['unmount']> }
+      : {}),
+    ...(typeof candidate.onAction === 'function'
+      ? { onAction: candidate.onAction as NonNullable<PluginModule['onAction']> }
       : {}),
   };
 }

@@ -458,6 +458,36 @@ export const UI_STYLE_TEXT = `
   font-size: 12px;
 }
 
+.sp-btn-active {
+  border-color: var(--sp-primary);
+  color: var(--sp-primary);
+  background: color-mix(in srgb, var(--sp-primary) 12%, var(--sp-surface));
+}
+
+.sp-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.sp-btn-icon-img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.sp-btn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--sp-surface-2);
+  color: var(--sp-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 /* ── 状态提示 ───────────────────────────────────────────────────────── */
 
 .sp-status {
@@ -777,6 +807,45 @@ export const UI_STYLE_TEXT = `
   padding-bottom: 12px;
   border-bottom: 1px solid var(--sp-border);
   margin-bottom: 14px;
+}
+
+.sp-settings-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sp-field-info {
+  padding: 8px 12px;
+  border: 1px solid var(--sp-border);
+  border-radius: var(--sp-radius-sm);
+  background: var(--sp-surface-2);
+  color: var(--sp-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.sp-field-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sp-field-action-status {
+  font-size: 12px;
+}
+
+.sp-section-actions {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--sp-border);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .sp-settings-sections {
@@ -1170,6 +1239,13 @@ ${COLOR_PICKER_STYLES}
 
 .sp-plugin-actions .sp-switch {
   margin-right: 4px;
+}
+
+.sp-plugin-custom-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .sp-builtin-list {

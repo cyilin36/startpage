@@ -32,6 +32,7 @@ export const API_ROUTES = {
   plugin: (id: string) => `/api/plugins/${encodeURIComponent(id)}`,
   pluginConfig: (id: string) => `/api/plugins/${encodeURIComponent(id)}/config`,
   pluginSecrets: (id: string) => `/api/plugins/${encodeURIComponent(id)}/secrets`,
+  pluginAction: (id: string) => `/api/plugins/${encodeURIComponent(id)}/action`,
   backendReload: (id: string) => `/api/plugins/${encodeURIComponent(id)}/backend-reload`,
   backendRoute: (id: string, route: string) => `/api/plugins/${encodeURIComponent(id)}/backend/${route.replace(/^\/+/, '')}`,
   pluginStorage: (id: string) => `/api/plugins/${encodeURIComponent(id)}/storage`,

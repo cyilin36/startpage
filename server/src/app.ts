@@ -35,6 +35,8 @@ import type {
   GlobalConfigPackage,
   ImportMode,
   NavData,
+  PluginActionInvocation,
+  PluginActionPlacement,
   PluginConfig,
   PluginEntry,
   PluginInfo,
@@ -74,6 +76,7 @@ const PLUGIN_STORAGE_ROUTE = /^\/api\/plugins\/([^/]+)\/storage$/;
 const PLUGIN_ITEM_ROUTE = /^\/api\/plugins\/([^/]+)$/;
 const SETTINGS_PLUGIN_ROUTE = /^\/api\/settings\/plugins\/([^/]+)$/;
 const PLUGIN_SECRETS_ROUTE = /^\/api\/plugins\/([^/]+)\/secrets$/;
+const PLUGIN_ACTION_ROUTE = /^\/api\/plugins\/([^/]+)\/action$/;
 const BACKEND_RELOAD_ROUTE = /^\/api\/plugins\/([^/]+)\/backend-reload$/;
 const BACKEND_ROUTE = /^\/api\/plugins\/([^/]+)\/backend\/(.*)$/;
 
@@ -602,6 +605,34 @@ async function routeRequest(
     if (!store.getState().plugins.some(plugin => plugin.id === id && plugin.backend)) throw new HttpError(404, '后端插件不存在');
     await deps.backend.reload(id);
     sendJson(res, 200, { ok: true, runtime: deps.backend.status(id) });
+    return;
+  }
+  const pluginActionMatch = PLUGIN_ACTION_ROUTE.exec(pathname);
+  if (pluginActionMatch) {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const id = requirePluginId(pluginActionMatch[1] ?? '');
+    const entry = store.getState().plugins.find(plugin => plugin.id === id);
+    if (!entry) throw new HttpError(404, `插件不存在：${id}`);
+    if (!entry.backend) throw new HttpError(404, '插件未提供服务端动作处理能力');
+    const body = await readJsonBody(req);
+    if (!isPlainObject(body) || typeof body.actionId !== 'string' || !body.actionId.trim()) {
+      throw new HttpError(400, 'actionId 必须是非空字符串');
+    }
+    const placement = (
+      typeof body.placement === 'string' && body.placement.trim()
+        ? body.placement.trim()
+        : 'settings-footer'
+    ) as PluginActionPlacement | 'settings-field';
+    const invocation: PluginActionInvocation = {
+      actionId: body.actionId.trim(),
+      placement,
+      ...(isPlainObject(body.draft) ? { draft: body.draft as PluginConfig } : {}),
+      ...(typeof body.fieldKey === 'string' && body.fieldKey.trim() ? { fieldKey: body.fieldKey.trim() } : {}),
+    };
+    await deps.backend.sync();
+    const result = await deps.backend.invokeAction(id, invocation);
+    if (!result) throw new HttpError(404, '插件未注册该服务端动作');
+    sendJson(res, 200, result);
     return;
   }
   const backendMatch = BACKEND_ROUTE.exec(pathname);

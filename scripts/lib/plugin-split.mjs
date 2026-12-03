@@ -6,7 +6,7 @@
  */
 import ts from 'typescript';
 
-const CLIENT_HOOKS = new Set(['mount', 'update', 'unmount']);
+const CLIENT_HOOKS = new Set(['mount', 'update', 'unmount', 'onAction']);
 const SERVER_HOOKS = new Set(['server']);
 
 function unwrapExpression(expr) {
@@ -89,7 +89,7 @@ export function inspectPluginSource(sourceText, filePath = 'index.ts') {
   }
   return {
     found: true,
-    hasClient: names.has('mount'),
+    hasClient: names.has('mount') || names.has('onAction'),
     hasServer: names.has('server'),
   };
 }

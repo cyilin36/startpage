@@ -65,12 +65,13 @@ export default definePlugin({
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `id` | 是 | 小写 kebab-case，全局唯一，1–64 字符 |
+| `id` | 是 | 小写字母、数字与 `._-`，1–128 字符，全局唯一 |
 | `name` | 是 | 展示名称 |
-| `version` | 是 | 语义化版本 |
-| `identifiers` | 是 | 声明占用的**区域标识**数组（区域基础标识与自由标识）；`data.nav` 不可写入此处 |
+| `version` | 是 | 非空无空白版本字符串（1–64 字符） |
+| `identifiers` | 否 | 声明占用的**区域标识**数组；省略时默认为空数组 `[]`；`data.nav` 不可写入此处 |
 | `permissions` | 否 | 声明挂载的**权限**数组，如 `data.nav`、`data.settings`、`data.storage`、`style.settings`（均为权限，不参与区域冲突检测） |
 | `prerequisites` | 否 | 前置插件列表，见下例。仅用于提醒，不改变安装或加载顺序。 |
+| `actions` | 否 | 声明式自定义动作按钮列表（可出现在插件管理行、设置页头尾或系统层工具栏） |
 | `settings` | 否 | 设置契约：声明后系统层设置页按契约渲染图形化表单（推荐的设置接入方式） |
 | `workArea` | 否 | 默认工作区域建议，见下 |
 | `dynamicWorkArea` | 否 | 为 `true` 时核心不做静态区域冲突检测，仅做视口校验与节流 |
@@ -80,8 +81,8 @@ export default definePlugin({
 
 ```ts
 workArea: {
-  anchor: 'top-right',   // fullscreen | top-left | top-right | bottom-left | bottom-right | center
-  width: '320px',        // CSS 长度：px / % / rem / em / vh / vw / auto
+  anchor: 'top-right',   // fullscreen | top-left | top-center | top-right | left-center | center | right-center | bottom-left | bottom-center | bottom-right
+  width: '320px',        // CSS 长度：px / % / rem / em / vh / vw / clamp(...) 等
   height: '180px',
   offsetX: '24px',       // 相对锚点的偏移
   offsetY: '24px',
@@ -100,7 +101,7 @@ prerequisites: [
 ]
 ```
 
-每项必须提供其他插件的 `id`；`name` 和指向插件主页、仓库或安装说明的绝对 HTTP(S) `url` 均可省略。列表最多 64 项，相同 ID 取首项。
+每项必须提供其他插件的 `id`；`name` 和指向插件主页、仓库或安装说明的绝对 HTTP(S) `url` 均可省略。列表不设数量上限，相同 ID 取首项。
 
 要在拉取仓库时显示前置，请将同样的字段写在入口同目录的 `plugin.json` 或仓库索引项中。按索引项、信息文件、模块 `manifest` 的顺序取首个有效声明，整表替换；省略表示沿用，`[]` 表示没有前置。仓库预览不执行插件脚本；仅在模块中声明的前置会显示在已安装插件条目中。
 
@@ -110,8 +111,9 @@ prerequisites: [
 
 | 钩子 | 时机 | 约定 |
 | --- | --- | --- |
-| `mount(container, ctx)` | 插件装载 | `container` 是核心分配的独立挂载容器，插件只可操作其子树 |
+| `mount(container, ctx)` | 插件装载（可选） | `container` 是核心分配的独立挂载容器，插件只可操作其子树；仅提供 `onAction` 或仅声明设置/动作的插件可省略 `mount` |
 | `update(ctx)` | 配置变更、排序调整、共享数据更新 | 必须幂等，不得重建根 DOM |
+| `onAction(invocation, ctx)` | 用户触发自定义动作按钮 | 响应设置页、插件管理行或系统层工具栏触发的动作，可返回提示或 `patch` 回填表单 |
 | `unmount()` | 禁用、卸载、重载、关闭页面 | 必须清理事件监听、定时器、网络请求与副作用 |
 
 `mount` 与 `update` 抛出的异常会被核心捕获，插件降级为错误占位卡片（含禁用/卸载入口）；`unmount` 抛出的异常只记录日志。
@@ -149,10 +151,12 @@ interface PluginContext {
   setConfig(patch): Promise<void>;     // 合并写入并持久化，随后触发 update
   data: { nav: NavDataAccess; settings: SettingsDataAccess; storage: PluginStorageAccess };
   bus: EventBus;
+  actions: PluginActionsAccess;        // 动态注册/更新/移除自定义动作按钮
   reportWorkArea(rect | null): void;
   theme: { get(); onChange(cb) };
-  openSettings(panel?): void;
-  toast(message, tone?): void;
+  openSettings(panel?, options?): void; // 支持 { pluginId } 直达指定插件设置分栏
+  closeSettings(): void;
+  toast(message, tone?): void;         // tone: 'info' | 'success' | 'warn' | 'error'
   onCleanup(fn): void;                 // 卸载时由核心统一执行
   fail(error): void;                   // 主动上报致命错误，降级为错误卡片
   log(...args): void;
@@ -233,12 +237,30 @@ settings: {
 }
 ```
 
-字段类型：`text`、`textarea`、`number`、`range`、`boolean`、`select`、`color`、`file`、`list`。
+字段类型：`text`、`password`、`textarea`、`number`、`range`、`boolean`、`select`、`color`、`file`、`list`、`action`、`info`。
 
 - `key` 支持点路径（如 `background.blur`），核心据此写入嵌套配置。
 - `layout` 可选 `'horizontal'`（左右排布）或 `'vertical'`（上下排布），支持在 `settings`、`sections[*]`、`fields[*]` 三个层级声明，按「字段 > 分组 > 整体设置」覆盖生效；省略时 `list` 字段及其子字段默认 `'vertical'`，其余字段默认 `'horizontal'`（窄屏下统一折叠为单列上下排布）。
-- `secret: true` 可用于任意字段（含 `list` 子字段）：字段仍在同一张设置表单中渲染（`text` 类型自动以密码框呈现），保存时由核心自动拆分到服务端私有存储 `data/plugin-secrets/<id>.json`，不进入 `/api/bootstrap`、`/api/state` 或配置导出；后端 `ctx.config` 会自动拿到合并后的完整配置。
-- `select` 必须提供 `options`；`range` 必须提供 `min` 与 `max`；`number`/`range` 可选 `min`/`max`/`step`。
+- `visibleWhen` 支持在分组与字段上声明条件显隐（单条规则或规则数组 AND 求值，支持 `equals`、`notEquals`、`in`、`truthy`），随表单输入实时联动。
+- `action` 字段在表单行内渲染自定义动作按钮（可通过 `buttonLabel`、`actionId`、`tone`、`icon`、`confirm`、`busyLabel`、`backendRoute`、`openUrl`、`openSettings`、`closeSettingsAfter` 配置），点击时附带当前未保存表单草稿 `draft`；`info` 字段用于渲染只读提示说明。两者均为非数据字段，不写入配置。
+- `secret: true` 可用于任意字段（含 `list` 子字段）：字段仍在同一张设置表单中渲染（`text`/`password` 类型自动以密码框呈现），保存时由核心自动拆分到服务端私有存储 `data/plugin-secrets/<id>.json`，不进入 `/api/bootstrap`、`/api/state` 或配置导出；后端 `ctx.config` 会自动拿到合并后的完整配置。
+- `select` 必须提供 `options` 或 `optionsSource`（允许 `value` 为空字符串 `""`）；`range` 必须提供 `min` 与 `max`；`number`/`range` 可选 `min`/`max`/`step`。
+
+### 6.4.2 自定义动作按钮
+
+插件可在清单 `actions`、设置契约 `settings.actions` / `sections[*].actions`、表单 `action` 字段中静态声明动作按钮，也可在运行时通过 `ctx.actions.register/set/remove/clear` 动态注册带 `onClick` 回调与动态状态（`disabled` / `active` / `badge`）的按钮。
+
+- **展示位置（`placements`）**：
+  - `plugins-row`（`manifest.actions` 默认）：系统层「插件管理」该插件行内操作区；
+  - `settings-header`：系统层「插件设置」该插件分栏顶部开关旁；
+  - `settings-footer`（`settings.actions` / `sections[*].actions` 默认）：系统层「插件设置」分组末尾或表单底部操作栏；
+  - `toolbar`：主页右上角系统层快捷工具栏（由系统层统一从右向左排布，与设置入口共享 `--sp-system-fab-width` 避让宽度）。
+- **执行调度优先级**：
+  1. 若前端运行时通过 `ctx.actions.register` 注册了同 `id` 的 `onClick` 回调，优先就地执行；
+  2. 若动作声明了 `openUrl`（`http(s):`）或 `openSettings`，直接打开目标页面或设置面板；
+  3. 若动作声明了 `backendRoute`（与可选 `method`），直接请求 `/api/plugins/<id>/backend/<route>`（非 GET/HEAD 请求以 JSON 发送 `invocation`）；
+  4. 否则依次调度前端模块的 `onAction(invocation, ctx)`，或服务端 `POST /api/plugins/<id>/action`（命中 `ctx.action(id, handler)` 或 `server.onAction(invocation, ctx)`）。
+- 动作可返回字符串或 `{ ok?, message?, tone?, patch?, refresh?, closeSettings? }`：表单内触发时返回 `patch` 可直接回填表单控件（适用于「测试连接」「自动探测」「一键填充」等场景）。
 - `default` 类型必须与字段类型一致，缺失时按类型给出空值。
 - `file` 类型渲染文件选择控件，可选 `accept` 提示与 `multiple` 多选。字段值为 `{ name, type, size, dataUrl }`，多选为数组；文件内容以 base64 `data:` URL 保存为普通设置数据，随设置包一并导出与导入，不设体积配额。
 - 所有插件（内置与第三方）上传的图片文件均统一托管为服务端独立资产文件：运行时自动替换为 `{ name, type, size, assetUrl }`（可通过 `@shared` 的 `settingsFileSrc(file)` 统一取展示地址，同时兼容旧 `dataUrl`）；导出设置包或全量配置包时自动还原为内联 base64 `dataUrl`。非图片文件继续保留内联 `dataUrl`。

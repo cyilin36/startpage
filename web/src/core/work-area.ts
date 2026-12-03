@@ -14,10 +14,14 @@ const FORBIDDEN_CSS_VALUE = /[;{}<>\\]|url\s*\(|@import|expression\s*\(|javascri
 const KNOWN_ANCHORS: readonly WorkAreaAnchor[] = [
   'fullscreen',
   'top-left',
+  'top-center',
   'top-right',
-  'bottom-left',
-  'bottom-right',
+  'left-center',
   'center',
+  'right-center',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
 ];
 
 export type WorkAreaStyle = Record<string, string>;
@@ -82,13 +86,33 @@ export function resolveWorkAreaStyle(workArea?: WorkAreaSpec): WorkAreaStyle {
       style.left = offsetX;
       style.top = offsetY;
       break;
+    case 'top-center':
+      style.left = '50%';
+      style.top = offsetY;
+      style.transform = `translateX(calc(-50% + ${offsetX}))`;
+      break;
     case 'top-right':
       style.right = offsetX;
       style.top = offsetY;
       break;
+    case 'left-center':
+      style.left = offsetX;
+      style.top = '50%';
+      style.transform = `translateY(calc(-50% + ${offsetY}))`;
+      break;
+    case 'right-center':
+      style.right = offsetX;
+      style.top = '50%';
+      style.transform = `translateY(calc(-50% + ${offsetY}))`;
+      break;
     case 'bottom-left':
       style.left = offsetX;
       style.bottom = offsetY;
+      break;
+    case 'bottom-center':
+      style.left = '50%';
+      style.bottom = offsetY;
+      style.transform = `translateX(calc(-50% + ${offsetX}))`;
       break;
     case 'bottom-right':
       style.right = offsetX;

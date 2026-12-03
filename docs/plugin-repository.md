@@ -54,8 +54,8 @@
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `schemaVersion` | 否 | 结构版本，必须为 `1`；缺省视为 `1` |
-| `name` | 否 | 仓库名称，不超过 80 字符 |
-| `description` | 否 | 仓库说明，不超过 1000 字符 |
+| `name` | 否 | 仓库名称（不设长度上限） |
+| `description` | 否 | 仓库说明（不设长度上限） |
 | `homepage` | 否 | 仓库主页，仅 `http(s)` 地址 |
 | `plugins` | 是 | 插件声明数组，至少 1 项；数量不设上限，受索引文件体积约束 |
 
@@ -63,17 +63,17 @@
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `id` | 是 | 小写 kebab-case（1–64 字符），必须与插件清单 `manifest.id` 一致 |
+| `id` | 是 | 小写字母、数字与 `._-`（1–128 字符），必须与插件清单 `manifest.id` 一致 |
 | `dir` | 与 `entry`/`backend` 互斥 | 统一插件目录的相对路径；自动探测 `client.js`/`index.js`、`server.mjs` 与 `plugin.json` |
 | `entry` | 兼容写法 | 浏览器入口的相对路径，以 `.js` 或 `.mjs` 结尾 |
 | `backend` | 兼容写法 | 后端 Node ESM 入口的相对路径，以 `.js` 或 `.mjs` 结尾；可与 `entry` 同时声明 |
-| `name` | 否 | 展示名称，不超过 64 字符 |
-| `description` | 否 | 说明，不超过 500 字符 |
-| `version` | 否 | 版本号，不超过 32 字符 |
-| `author` | 否 | 作者，不超过 100 字符 |
+| `name` | 否 | 展示名称 |
+| `description` | 否 | 说明 |
+| `version` | 否 | 非空无空白版本号（1–64 字符） |
+| `author` | 否 | 作者 |
 | `homepage` | 否 | 插件主页，仅 `http(s)` 地址 |
-| `license` | 否 | 许可标识，不超过 64 字符 |
-| `tags` | 否 | 标签数组，最多 10 项，每项不超过 32 字符 |
+| `license` | 否 | 许可标识 |
+| `tags` | 否 | 非空字符串标签数组（数量与长度不设上限） |
 | `prerequisites` | 否 | [前置插件列表](./plugin-protocol.md#前置插件)。也可声明在 `plugin.json`，供拉取仓库时读取。 |
 | `info` | 否 | 自定义信息文件路径，以 `.json` 结尾；缺省为入口同目录的 `plugin.json` |
 

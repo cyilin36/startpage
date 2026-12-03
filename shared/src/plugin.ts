@@ -7,6 +7,10 @@
 import type {
   NavData,
   NavWriteResult,
+  OpenSettingsOptions,
+  PluginActionInvocation,
+  PluginActionReturn,
+  PluginActionSpec,
   PluginConfig,
   PluginManifest,
   PluginStorageReadResult,
@@ -111,6 +115,23 @@ export interface PluginStorageAccess {
   write(data: PluginConfig): Promise<PluginStorageWriteResult>;
 }
 
+/** 运行时动态注册的自定义动作（可附带就地点击回调）。 */
+export interface RuntimePluginAction extends PluginActionSpec {
+  onClick?: (invocation: PluginActionInvocation) => PluginActionReturn | Promise<PluginActionReturn>;
+}
+
+/** 运行时动作管理接口：插件可随时注册、更新或移除设置页/插件行/工具栏动作按钮。 */
+export interface PluginActionsAccess {
+  /** 注册或按 id 覆盖一个动作，返回注销函数。 */
+  register(action: RuntimePluginAction): () => void;
+  /** 整体替换本插件当前动态注册的动作列表。 */
+  set(actions: readonly RuntimePluginAction[]): void;
+  /** 移除指定 id 的动态动作。 */
+  remove(actionId: string): void;
+  /** 清空本插件全部动态动作。 */
+  clear(): void;
+}
+
 /** 核心提供给插件的受控上下文。每次生命周期调用都会传入。 */
 export interface PluginContext {
   readonly pluginId: string;
@@ -131,6 +152,8 @@ export interface PluginContext {
     readonly storage: PluginStorageAccess;
   };
   readonly bus: EventBus;
+  /** 动态注册与管理自定义动作按钮。 */
+  readonly actions: PluginActionsAccess;
   /** 设置页样式令牌访问（需 `style.settings` 权限）。 */
   readonly style: StyleAccess;
   /**
@@ -139,10 +162,12 @@ export interface PluginContext {
    */
   reportWorkArea(rect: Rect | null): void;
   readonly theme: ThemeAccess;
-  /** 请求打开系统层设置面板。 */
-  openSettings(panel?: SettingsPanelId): void;
+  /** 请求打开系统层设置面板（支持直达指定插件分栏）。 */
+  openSettings(panel?: SettingsPanelId, options?: OpenSettingsOptions): void;
+  /** 请求关闭系统层设置面板。 */
+  closeSettings(): void;
   /** 轻量提示。 */
-  toast(message: string, tone?: 'info' | 'warn' | 'error'): void;
+  toast(message: string, tone?: 'info' | 'success' | 'warn' | 'error'): void;
   /** 注册清理函数，插件卸载时由核心统一执行。 */
   onCleanup(fn: () => void): void;
   /** 主动报告致命错误，核心将插件降级为错误占位卡片。 */
@@ -152,9 +177,14 @@ export interface PluginContext {
 
 /** 插件服务端生命周期钩子。由构建流程自动拆分到服务端产物，绝不下发至浏览器。 */
 export interface PluginServerHooks {
-  mount(ctx: BackendPluginContext): void | Promise<void>;
+  mount?(ctx: BackendPluginContext): void | Promise<void>;
   /** 可选配置热更新钩子：声明后配置变更时原地调用，不再卸载重启后端实例。 */
   update?(ctx: BackendPluginContext): void | Promise<void>;
+  /** 响应设置页/插件行/工具栏触发的自定义动作。 */
+  onAction?(
+    invocation: PluginActionInvocation,
+    ctx: BackendPluginContext,
+  ): PluginActionReturn | Promise<PluginActionReturn>;
   unmount?(): void | Promise<void>;
 }
 
@@ -164,12 +194,32 @@ export interface PluginModule {
   mount?(container: HTMLElement, ctx: PluginContext): void | Promise<void>;
   update?(ctx: PluginContext): void | Promise<void>;
   unmount?(): void | Promise<void>;
+  /** 响应设置页/插件行/工具栏触发的自定义动作。 */
+  onAction?(
+    invocation: PluginActionInvocation,
+    ctx: PluginContext,
+  ): PluginActionReturn | Promise<PluginActionReturn>;
   server?: PluginServerHooks;
 }
 
-/** 定义插件的类型辅助函数（零运行时开销）。 */
-export function definePlugin(plugin: PluginModule): PluginModule {
-  return plugin;
+/** `definePlugin` 接受的清单入参：允许省略 `identifiers`（自动归一化为空数组）。 */
+export type PluginManifestInput = Omit<PluginManifest, 'identifiers'> & {
+  identifiers?: string[];
+};
+
+export type PluginModuleInput = Omit<PluginModule, 'manifest'> & {
+  manifest: PluginManifestInput;
+};
+
+/** 定义插件的类型辅助函数：自动补全省略的 `identifiers` 字段。 */
+export function definePlugin(plugin: PluginModuleInput): PluginModule {
+  return {
+    ...plugin,
+    manifest: {
+      ...plugin.manifest,
+      identifiers: plugin.manifest.identifiers ?? [],
+    },
+  };
 }
 
 /** 插件卸载原因，便于插件区分重载与移除。 */
@@ -197,6 +247,11 @@ export interface BackendNavAccess {
   canWrite(): boolean;
 }
 
+/** 后端自定义动作处理器。 */
+export type BackendActionHandler = (
+  invocation: PluginActionInvocation,
+) => PluginActionReturn | Promise<PluginActionReturn>;
+
 export interface BackendPluginContext {
   readonly pluginId: string;
   readonly manifest: PluginManifest;
@@ -214,6 +269,8 @@ export interface BackendPluginContext {
    * Supports `method = '*'` (any HTTP method), `:param` segments, and trailing `*` wildcards.
    */
   route(method: string, route: string, handler: BackendHandler): () => void;
+  /** 注册服务端自定义动作处理器（由 `POST /api/plugins/<id>/action` 调度）。 */
+  action(actionId: string, handler: BackendActionHandler): () => void;
   onCleanup(fn: () => void | Promise<void>): void;
   log(...args: unknown[]): void;
 }
@@ -222,6 +279,10 @@ export interface BackendPluginModule {
   manifest: PluginManifest;
   mount?(ctx: BackendPluginContext): void | Promise<void>;
   update?(ctx: BackendPluginContext): void | Promise<void>;
+  onAction?(
+    invocation: PluginActionInvocation,
+    ctx: BackendPluginContext,
+  ): PluginActionReturn | Promise<PluginActionReturn>;
   unmount?(): void | Promise<void>;
   server?: PluginServerHooks;
 }

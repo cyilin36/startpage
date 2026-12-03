@@ -6,8 +6,7 @@
  * 不直接访问服务端接口，也不参与插件叠放与冲突检测。
  */
 import { mountSettingsChrome } from './settings-chrome';
-import type { SettingsPanelId } from '@shared';
-import type { SystemLayerDeps, SystemLayerHandle } from '@shared';
+import type { OpenSettingsOptions, SettingsPanelId, SystemLayerDeps, SystemLayerHandle } from '@shared';
 import { createConfirmController } from './confirm';
 import type { ConfirmController } from './confirm';
 import type { Panel, PanelFactory, UiContext } from './context';
@@ -107,7 +106,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     return panel;
   }
 
-  function selectPanel(id: SettingsPanelId): void {
+  function selectPanel(id: SettingsPanelId, options?: OpenSettingsOptions): void {
     if (id !== activePanelId) {
       confirm?.cancel();
       panels.get(activePanelId)?.deactivate?.();
@@ -126,7 +125,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     }
     const state = host.getState();
     panel.refresh(state);
-    panel.activate?.(state);
+    panel.activate?.(state, options);
   }
 
   function refreshActive(): void {
@@ -263,7 +262,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     window.addEventListener('pagehide', closeModal);
   }
 
-  function openModal(panel?: SettingsPanelId): void {
+  function openModal(panel?: SettingsPanelId, options?: OpenSettingsOptions): void {
     if (destroyed) return;
     ensureDialog();
     if (!overlay || !dialog) return;
@@ -278,7 +277,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
       fab.setAttribute('aria-expanded', 'true');
       isOpen = true;
     }
-    selectPanel(requested ?? activePanelId);
+    selectPanel(requested ?? activePanelId, options);
     if (!confirm?.isOpen) tabButtons.get(activePanelId)?.focus();
   }
 
@@ -327,8 +326,8 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
   });
 
   return {
-    open(panel?: SettingsPanelId): void {
-      openModal(panel);
+    open(panel?: SettingsPanelId, options?: OpenSettingsOptions): void {
+      openModal(panel, options);
     },
     close(): void {
       closeModal();

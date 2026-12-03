@@ -10,10 +10,11 @@ export const TOAST_LAYER_ID = 'sp-toast-layer';
 export const TOAST_Z_INDEX = SYSTEM_LAYER_Z_INDEX + 10;
 export const TOAST_DURATION_MS = 3200;
 
-export type ToastTone = 'info' | 'warn' | 'error';
+export type ToastTone = 'info' | 'success' | 'warn' | 'error';
 
 const TONE_COLORS: Record<ToastTone, string> = {
   info: 'var(--sp-accent, #3370ff)',
+  success: 'var(--sp-success, #187a4c)',
   warn: 'var(--sp-warning, #b26400)',
   error: 'var(--sp-danger, #d83931)',
 };

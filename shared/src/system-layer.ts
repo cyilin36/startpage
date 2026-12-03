@@ -3,14 +3,14 @@
  * 系统层独立于插件列表，固定在最上层，不声明任何插件标识。
  */
 import type { StartpageHost } from './host';
-import type { SettingsPanelId } from './types';
+import type { OpenSettingsOptions, SettingsPanelId } from './types';
 
 export interface SystemLayerDeps {
   host: StartpageHost;
 }
 
 export interface SystemLayerHandle {
-  open(panel?: SettingsPanelId): void;
+  open(panel?: SettingsPanelId, options?: OpenSettingsOptions): void;
   close(): void;
   destroy(): void;
 }

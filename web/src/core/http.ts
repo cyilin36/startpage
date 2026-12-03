@@ -17,6 +17,8 @@ import type {
   MirrorResponse,
   NavPackage,
   NavPutResponse,
+  PluginActionInvocation,
+  PluginActionResult,
   PluginConfig,
   PluginEntry,
   PluginManifest,
@@ -262,6 +264,15 @@ export class HttpStartpageApi implements StartpageApi {
   async getPluginSecrets(id: string): Promise<PluginConfig> {
     const result = await this.request<{ secrets: PluginConfig }>(API_ROUTES.pluginSecrets(id));
     return result.secrets;
+  }
+
+  async invokePluginAction(
+    id: string,
+    invocation: PluginActionInvocation,
+  ): Promise<PluginActionResult> {
+    const payload = await this.jsonRequest<unknown>(API_ROUTES.pluginAction(id), 'POST', invocation);
+    if (isRecord(payload)) return payload as PluginActionResult;
+    return { ok: true };
   }
 
   async reloadBackend(id: string): Promise<void> {

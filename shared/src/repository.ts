@@ -20,8 +20,8 @@ import type {
 } from './types';
 import { isPlainObject, isSafeHref } from './nav';
 
-const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const VERSION_PATTERN = /^[0-9][0-9a-zA-Z.+-]{0,31}$/;
+const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+const VERSION_PATTERN = /^\S{1,64}$/;
 
 /** 是否为合法的插件 ID（与清单一致）。 */
 export function isRepositoryPluginId(value: unknown): value is string {
@@ -68,7 +68,6 @@ function readText(
   key: string,
   errors: string[] | null,
   path: string,
-  maxLength?: number,
 ): string | undefined {
   const value = raw[key];
   if (value === undefined) return undefined;
@@ -77,10 +76,6 @@ function readText(
     return undefined;
   }
   const trimmed = value.trim();
-  if (maxLength !== undefined && trimmed.length > maxLength) {
-    errors?.push(`${path}.${key} 长度不能超过 ${maxLength}`);
-    return undefined;
-  }
   return trimmed || undefined;
 }
 
@@ -91,14 +86,14 @@ function readTags(
 ): string[] | undefined {
   const value = raw.tags;
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > 10) {
-    errors?.push(`${path}.tags 必须是不超过 10 项的数组`);
+  if (!Array.isArray(value)) {
+    errors?.push(`${path}.tags 必须是数组`);
     return undefined;
   }
   const tags: string[] = [];
   for (const tag of value) {
-    if (typeof tag !== 'string' || !tag.trim() || tag.trim().length > 32) {
-      errors?.push(`${path}.tags 每项必须是不超过 32 字符的非空字符串`);
+    if (typeof tag !== 'string' || !tag.trim()) {
+      errors?.push(`${path}.tags 每项必须是非空字符串`);
       return undefined;
     }
     tags.push(tag.trim());
@@ -111,7 +106,7 @@ export function normalizePluginPrerequisites(
   raw: unknown,
   ownerId?: string,
 ): PluginPrerequisite[] | undefined {
-  if (!Array.isArray(raw) || raw.length > 64) return undefined;
+  if (!Array.isArray(raw)) return undefined;
   const items: PluginPrerequisite[] = [];
   const seen = new Set<string>();
   raw.forEach((entry) => {
@@ -120,7 +115,7 @@ export function normalizePluginPrerequisites(
     if (!isRepositoryPluginId(id) || id === ownerId || seen.has(id)) return;
     seen.add(id);
     const item: PluginPrerequisite = { id };
-    const name = readText(entry, 'name', null, '', 64);
+    const name = readText(entry, 'name', null, '');
     const url = readText(entry, 'url', null, '');
     if (name) item.name = name;
     if (url && /^https?:\/\//i.test(url) && isSafeHref(url)) item.url = url;
@@ -133,14 +128,14 @@ export function normalizePluginPrerequisites(
 export function normalizePluginInfo(raw: unknown, ownerId?: string): PluginInfo | undefined {
   if (!isPlainObject(raw)) return undefined;
   const info: PluginInfo = {};
-  const name = readText(raw, 'name', null, '', 64);
-  const version = readText(raw, 'version', null, '', 32);
-  const description = readText(raw, 'description', null, '', 500);
-  const author = readText(raw, 'author', null, '', 100);
+  const name = readText(raw, 'name', null, '');
+  const version = readText(raw, 'version', null, '');
+  const description = readText(raw, 'description', null, '');
+  const author = readText(raw, 'author', null, '');
   const homepage = readText(raw, 'homepage', null, '');
-  const license = readText(raw, 'license', null, '', 64);
+  const license = readText(raw, 'license', null, '');
   const repository = readText(raw, 'repository', null, '');
-  const changelog = readText(raw, 'changelog', null, '', 20000);
+  const changelog = readText(raw, 'changelog', null, '');
   const tags = readTags(raw, null, '');
   const prerequisites = normalizePluginPrerequisites(raw.prerequisites, ownerId);
   if (prerequisites !== undefined) info.prerequisites = prerequisites;
@@ -189,13 +184,11 @@ export function mergePluginInfo(
 function readOriginText(
   raw: Record<string, unknown>,
   key: string,
-  maxLength?: number,
 ): string | undefined {
   const value = raw[key];
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  if (!trimmed || (maxLength !== undefined && trimmed.length > maxLength)) return undefined;
-  return trimmed;
+  return trimmed || undefined;
 }
 
 /** 宽容归一化安装来源；结构不完整时返回 undefined。 */
@@ -207,11 +200,11 @@ export function normalizePluginOrigin(raw: unknown): PluginOrigin | undefined {
   if (!source) return undefined;
   const origin: PluginOrigin = { kind, source };
   const repo = readOriginText(raw, 'repo');
-  const ref = readOriginText(raw, 'ref', 128);
-  const path = readOriginText(raw, 'path', 255);
-  const commit = readOriginText(raw, 'commit', 64);
-  const installedAt = readOriginText(raw, 'installedAt', 64);
-  const updatedAt = readOriginText(raw, 'updatedAt', 64);
+  const ref = readOriginText(raw, 'ref');
+  const path = readOriginText(raw, 'path');
+  const commit = readOriginText(raw, 'commit');
+  const installedAt = readOriginText(raw, 'installedAt');
+  const updatedAt = readOriginText(raw, 'updatedAt');
   if (repo) origin.repo = repo;
   if (ref) origin.ref = ref;
   if (path) origin.path = path;
@@ -257,8 +250,8 @@ export function validateRepositoryIndex(
   if (schemaVersion !== REPOSITORY_SCHEMA_VERSION) {
     errors.push(`schemaVersion 必须是 ${REPOSITORY_SCHEMA_VERSION}`);
   }
-  const name = readText(raw, 'name', errors, 'index', 80);
-  const description = readText(raw, 'description', errors, 'index', 1000);
+  const name = readText(raw, 'name', errors, 'index');
+  const description = readText(raw, 'description', errors, 'index');
   const homepage = readText(raw, 'homepage', errors, 'index');
 
   const plugins: RepositoryIndexItem[] = [];
@@ -275,7 +268,7 @@ export function validateRepositoryIndex(
       }
       const id = typeof item.id === 'string' ? item.id.trim() : '';
       if (!PLUGIN_ID_PATTERN.test(id)) {
-        errors.push(`${path}.id 必须为小写 kebab-case，长度 1-64`);
+        errors.push(`${path}.id 必须为小写 kebab-case，长度 1-128`);
       } else if (seenIds.has(id)) {
         errors.push(`${path}.id 重复：${id}`);
       }
@@ -298,12 +291,12 @@ export function validateRepositoryIndex(
         ...(entry ? { entry } : {}),
         ...(backend ? { backend } : {}),
       };
-      const itemName = readText(item, 'name', errors, path, 64);
-      const descriptionValue = readText(item, 'description', errors, path, 500);
-      const version = readText(item, 'version', errors, path, 32);
-      const author = readText(item, 'author', errors, path, 100);
+      const itemName = readText(item, 'name', errors, path);
+      const descriptionValue = readText(item, 'description', errors, path);
+      const version = readText(item, 'version', errors, path);
+      const author = readText(item, 'author', errors, path);
       const homepageValue = readText(item, 'homepage', errors, path);
-      const license = readText(item, 'license', errors, path, 64);
+      const license = readText(item, 'license', errors, path);
       const info = validateInfoFile(item, errors, path);
       const tags = readTags(item, errors, path);
       const prerequisites = normalizePluginPrerequisites(item.prerequisites, id);

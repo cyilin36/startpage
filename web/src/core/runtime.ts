@@ -10,6 +10,11 @@ import type {
   EventBus,
   NavData,
   NavWriteResult,
+  OpenSettingsOptions,
+  PluginActionInvocation,
+  PluginActionResult,
+  PluginActionReturn,
+  PluginActionsAccess,
   PluginConfig,
   PluginContext,
   PluginManifest,
@@ -19,6 +24,7 @@ import type {
   PluginStorageWriteResult,
   PluginUnmountReason,
   Rect,
+  RuntimePluginAction,
   SettingsPanelId,
   SettingsStyleResult,
   SettingsDataSnapshot,
@@ -43,6 +49,13 @@ function errorMessage(error: unknown): string {
   } catch {
     return String(error);
   }
+}
+
+function normalizeActionReturn(raw: PluginActionReturn): PluginActionResult {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw === 'string') return { ok: true, message: raw };
+  if (typeof raw === 'object') return { ok: raw.ok ?? true, ...raw };
+  return { ok: true };
 }
 
 /** 运行时与宿主之间的交互接口，由 `StartpageHostRuntime` 实现。 */
@@ -72,8 +85,10 @@ export interface RuntimeEnvironment {
   clearSettingsStyleTokens(pluginId: string): void;
   canWriteSettingsStyle(pluginId: string): boolean;
   getSettingsStyleLockHolder(): string | null;
-  openSettings(panel?: SettingsPanelId): void;
-  toast(message: string, tone?: 'info' | 'warn' | 'error'): void;
+  openSettings(panel?: SettingsPanelId, options?: OpenSettingsOptions): void;
+  closeSettings(): void;
+  toast(message: string, tone?: 'info' | 'success' | 'warn' | 'error'): void;
+  syncPluginActions(pluginId: string, actions: RuntimePluginAction[]): void;
   disablePlugin(pluginId: string): void;
   uninstallPlugin(pluginId: string): void;
   submitLogin(runtime: PluginRuntime, payload: unknown): void;
@@ -107,6 +122,7 @@ export class PluginRuntime {
   private mounted = false;
   private cleanups: Array<() => void> = [];
   private busUnsubscribes: Array<() => void> = [];
+  private runtimeActions = new Map<string, RuntimePluginAction>();
   private workAreaTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingWorkArea: Rect | null | undefined;
   private lastWorkAreaAt = 0;
@@ -333,7 +349,30 @@ export class PluginRuntime {
     if (typeof fn === 'function') this.cleanups.push(fn);
   }
 
+  getRuntimeAction(actionId: string): RuntimePluginAction | undefined {
+    return this.runtimeActions.get(actionId);
+  }
+
+  hasActionHandler(actionId: string): boolean {
+    return Boolean(this.runtimeActions.get(actionId)?.onClick || this.module?.onAction);
+  }
+
+  async invokeAction(invocation: PluginActionInvocation): Promise<PluginActionResult | null> {
+    const registered = this.runtimeActions.get(invocation.actionId);
+    if (registered?.onClick) {
+      return normalizeActionReturn(await registered.onClick(invocation));
+    }
+    if (this.module?.onAction) {
+      return normalizeActionReturn(await this.module.onAction(invocation, this.createContext()));
+    }
+    return null;
+  }
+
   private runCleanups(): void {
+    if (this.runtimeActions.size > 0) {
+      this.runtimeActions.clear();
+      this.env.syncPluginActions(this.id, []);
+    }
     const cleanups = this.cleanups.splice(0).reverse();
     for (const cleanup of cleanups) {
       try {
@@ -363,6 +402,40 @@ export class PluginRuntime {
       emit: (event, payload) => event === LOGIN_SUBMIT_EVENT ? this.env.submitLogin(this, payload) : scopedBus.emit(event, payload),
     };
     const canUseStorage = (manifest.permissions ?? []).includes(PLUGIN_STORAGE_PERMISSION);
+    const actions: PluginActionsAccess = {
+      register: (action) => {
+        if (!action || typeof action.id !== 'string' || !action.id.trim()) {
+          throw new Error('动作 id 必填');
+        }
+        const normalized: RuntimePluginAction = { ...action, id: action.id.trim() };
+        this.runtimeActions.set(normalized.id, normalized);
+        this.env.syncPluginActions(pluginId, [...this.runtimeActions.values()]);
+        return () => {
+          if (this.runtimeActions.get(normalized.id) === normalized) {
+            this.runtimeActions.delete(normalized.id);
+            this.env.syncPluginActions(pluginId, [...this.runtimeActions.values()]);
+          }
+        };
+      },
+      set: (items) => {
+        this.runtimeActions.clear();
+        for (const item of items) {
+          if (!item || typeof item.id !== 'string' || !item.id.trim()) continue;
+          const normalized: RuntimePluginAction = { ...item, id: item.id.trim() };
+          this.runtimeActions.set(normalized.id, normalized);
+        }
+        this.env.syncPluginActions(pluginId, [...this.runtimeActions.values()]);
+      },
+      remove: (actionId) => {
+        if (!this.runtimeActions.delete(actionId)) return;
+        this.env.syncPluginActions(pluginId, [...this.runtimeActions.values()]);
+      },
+      clear: () => {
+        if (this.runtimeActions.size === 0) return;
+        this.runtimeActions.clear();
+        this.env.syncPluginActions(pluginId, []);
+      },
+    };
 
     return {
       pluginId,
@@ -413,6 +486,7 @@ export class PluginRuntime {
         },
       },
       bus,
+      actions,
       style: {
         setSettingsTokens: (tokens: Record<string, string>) =>
           this.env.setSettingsStyleTokens(pluginId, tokens),
@@ -429,8 +503,11 @@ export class PluginRuntime {
           return off;
         },
       },
-      openSettings: (panel?: SettingsPanelId) => this.env.openSettings(panel),
-      toast: (message: string, tone?: 'info' | 'warn' | 'error') => this.env.toast(message, tone),
+      openSettings: (panel?: SettingsPanelId, options?: OpenSettingsOptions) =>
+        this.env.openSettings(panel, options),
+      closeSettings: () => this.env.closeSettings(),
+      toast: (message: string, tone?: 'info' | 'success' | 'warn' | 'error') =>
+        this.env.toast(message, tone),
       onCleanup: (fn: () => void) => this.registerCleanup(fn),
       fail: (error: unknown) => this.degrade(error, 'degraded'),
       log: (...args: unknown[]) => console.log(`[plugin:${pluginId}]`, ...args),

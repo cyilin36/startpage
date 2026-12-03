@@ -12,7 +12,42 @@ import type {
   SettingsFileValue,
   SettingsListItem,
   SettingsSelectOption,
+  SettingsVisibilityRule,
 } from './types';
+
+/** 判断字段是否属于纯交互/展示型非数据字段（不参与读写与持久化）。 */
+export function isNonDataField(field: SettingsField): boolean {
+  return field.type === 'action' || field.type === 'info';
+}
+
+function matchSingleVisibilityRule(rule: SettingsVisibilityRule, data: PluginConfig | undefined): boolean {
+  const actual = getSettingValue(data, rule.key);
+  if (rule.equals !== undefined && actual !== rule.equals) return false;
+  if (rule.notEquals !== undefined && actual === rule.notEquals) return false;
+  if (rule.in !== undefined && !rule.in.includes(actual as string | number | boolean)) return false;
+  if (rule.truthy !== undefined && Boolean(actual) !== rule.truthy) return false;
+  if (
+    rule.equals === undefined &&
+    rule.notEquals === undefined &&
+    rule.in === undefined &&
+    rule.truthy === undefined
+  ) {
+    return Boolean(actual);
+  }
+  return true;
+}
+
+/** 计算显隐规则（规则数组按全部满足 AND 求值）。 */
+export function evaluateVisibility(
+  rule: SettingsVisibilityRule | readonly SettingsVisibilityRule[] | undefined,
+  data: PluginConfig | undefined,
+): boolean {
+  if (!rule) return true;
+  if (Array.isArray(rule)) {
+    return rule.every((item) => matchSingleVisibilityRule(item, data));
+  }
+  return matchSingleVisibilityRule(rule as SettingsVisibilityRule, data);
+}
 
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -35,7 +70,10 @@ function createSettingsItemId(): string {
 
 export function createDefaultListItem(field: SettingsField): SettingsListItem {
   const item: SettingsListItem = { id: createSettingsItemId() };
-  for (const child of field.fields ?? []) setSettingValue(item, child.key, defaultFieldValue(child));
+  for (const child of field.fields ?? []) {
+    if (isNonDataField(child)) continue;
+    setSettingValue(item, child.key, defaultFieldValue(child));
+  }
   return item;
 }
 
@@ -155,6 +193,7 @@ function splitFieldsBySecret(
   secretData: PluginConfig,
 ): void {
   for (const field of fields) {
+    if (isNonDataField(field)) continue;
     const value = getSettingValue(publicData, field.key);
     if (field.secret === true) {
       if (value !== undefined) {
@@ -246,6 +285,7 @@ export function mergeSettingsData(
 export function defaultFieldValue(
   field: SettingsField,
 ): string | number | boolean | SettingsFileValue | SettingsFileValue[] | SettingsListItem[] | null {
+  if (isNonDataField(field)) return null;
   if (field.type === 'file') return field.multiple ? [] : null;
   if (field.type === 'list') return [];
   if (field.default !== undefined) return field.default;
@@ -334,6 +374,7 @@ export function readFieldValue(
   | SettingsFileEntry[]
   | SettingsListItem[]
   | null {
+  if (isNonDataField(field)) return null;
   if (field.type === 'file') return readFileFieldValue(data, field);
   const raw = getSettingValue(data, field.key);
   if (field.type === 'list') {
@@ -395,6 +436,9 @@ export function coerceFieldValue(
   raw: unknown,
   context?: PluginConfig,
 ): FieldCoerceResult {
+  if (isNonDataField(field)) {
+    return { ok: true, value: null };
+  }
   if (field.type === 'list') {
     if (!Array.isArray(raw)) return { ok: false, error: `${field.label} 必须是列表` };
     const items: SettingsListItem[] = [];
@@ -406,6 +450,7 @@ export function coerceFieldValue(
       ids.add(id);
       const item: SettingsListItem = { ...value, id };
       for (const child of field.fields ?? []) {
+        if (isNonDataField(child)) continue;
         const result = coerceFieldValue(child, getSettingValue(item, child.key), context);
         if (!result.ok) return { ok: false, error: `${field.label}第 ${index + 1} 项：${result.error}` };
         setSettingValue(item, child.key, result.value);

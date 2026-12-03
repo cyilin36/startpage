@@ -163,11 +163,27 @@ export const CHROME_STYLE = `
   --sp-focus: 0 0 0 3px color-mix(in srgb, var(--sp-settings-accent) 40%, transparent);
 }
 
-.sp-fab {
+.sp-fab-bar {
   position: fixed;
   right: max(18px, env(safe-area-inset-right, 0px));
   top: max(18px, env(safe-area-inset-top, 0px));
   z-index: 1;
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.sp-fab-plugins {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.sp-fab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -187,20 +203,129 @@ export const CHROME_STYLE = `
   transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
+.sp-fab-plugin {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--sp-settings-fab-size);
+  height: var(--sp-settings-fab-size);
+  padding: 0 10px;
+  margin: 0;
+  border: 1px solid var(--sp-settings-border);
+  border-radius: var(--sp-settings-fab-radius);
+  background: var(--sp-settings-fab-bg);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  color: var(--sp-settings-fab-fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(16, 24, 40, 0.22);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.sp-fab-plugin:hover:not(:disabled) {
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.28);
+  transform: translateY(-1px);
+}
+
+.sp-fab-plugin:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sp-fab-plugin-active {
+  border-color: var(--sp-settings-accent);
+  background: color-mix(in srgb, var(--sp-settings-accent) 78%, #000000);
+}
+
+.sp-fab-plugin[data-tone="primary"] {
+  border-color: transparent;
+  background: var(--sp-settings-accent);
+  color: var(--sp-accent-fg);
+}
+
+.sp-fab-plugin[data-tone="danger"] {
+  border-color: transparent;
+  background: var(--sp-danger);
+  color: var(--sp-danger-contrast);
+}
+
+.sp-fab-plugin-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.sp-fab-plugin-icon-img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.sp-fab-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.sp-chrome-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(26px, env(safe-area-inset-bottom, 0px));
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--sp-settings-text);
+  color: var(--sp-settings-surface);
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.3);
+  pointer-events: none;
+}
+
+.sp-chrome-toast-error {
+  background: var(--sp-danger);
+  color: var(--sp-danger-contrast);
+}
+
+.sp-chrome-toast-success {
+  background: var(--sp-success);
+  color: #ffffff;
+}
+
+.sp-chrome-toast-warn {
+  background: var(--sp-warning);
+  color: #ffffff;
+}
+
 .sp-fab:hover {
   box-shadow: 0 8px 24px rgba(16, 24, 40, 0.28);
   transform: translateY(-1px);
 }
 
-.sp-fab:active {
+.sp-fab:active,
+.sp-fab-plugin:active {
   transform: translateY(0);
 }
 
-.sp-fab:focus-visible {
+.sp-fab:focus-visible,
+.sp-fab-plugin:focus-visible {
   outline: 2px solid var(--sp-primary);
   outline-offset: 3px;
 }
 
+.sp-root.sp-open .sp-fab-bar,
 .sp-root.sp-open .sp-fab {
   opacity: 0;
   pointer-events: none;
@@ -223,12 +348,15 @@ export const CHROME_STYLE = `
 }
 
 @media (max-width: 760px) {
-  .sp-fab {
+  .sp-fab-bar {
     right: max(14px, env(safe-area-inset-right, 0px));
     top: max(14px, env(safe-area-inset-top, 0px));
+  }
+  .sp-fab,
+  .sp-fab-plugin {
     min-width: 44px;
     min-height: 44px;
   }
 }
-@media (prefers-reduced-motion: reduce) { .sp-fab { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .sp-fab, .sp-fab-plugin { transition: none; } }
 `;

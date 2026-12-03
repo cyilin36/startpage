@@ -54,10 +54,14 @@ export type SettingsPanelId =
 export type WorkAreaAnchor =
   | 'fullscreen'
   | 'top-left'
+  | 'top-center'
   | 'top-right'
+  | 'left-center'
+  | 'center'
+  | 'right-center'
   | 'bottom-left'
-  | 'bottom-right'
-  | 'center';
+  | 'bottom-center'
+  | 'bottom-right';
 
 /**
  * 默认工作区域建议。核心据此设置插件容器的初始位置与尺寸；
@@ -77,6 +81,7 @@ export interface WorkAreaSpec {
 /** 设置字段类型。 */
 export type SettingsFieldType =
   | 'text'
+  | 'password'
   | 'textarea'
   | 'number'
   | 'boolean'
@@ -84,7 +89,111 @@ export type SettingsFieldType =
   | 'color'
   | 'range'
   | 'file'
-  | 'list';
+  | 'list'
+  | 'action'
+  | 'info';
+
+/** 动作按钮视觉语义。 */
+export type PluginActionTone = 'default' | 'primary' | 'danger' | 'ghost';
+
+/** 动作按钮可出现的位置。 */
+export type PluginActionPlacement =
+  | 'settings-header'
+  | 'settings-footer'
+  | 'plugins-row'
+  | 'toolbar';
+
+/** 动作触发前的确认弹窗配置。 */
+export interface PluginActionConfirm {
+  title?: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+/** 打开系统层设置弹窗的可选参数。 */
+export interface OpenSettingsOptions {
+  /** 打开 `plugin-settings` 时默认定位到的插件 ID。 */
+  pluginId?: string;
+}
+
+/** 插件自定义动作声明（用于清单、设置契约或运行时动态注册）。 */
+export interface PluginActionSpec {
+  /** 动作唯一标识。 */
+  id: string;
+  /** 按钮文案。 */
+  label: string;
+  /** 说明文字（tooltip 或辅助说明）。 */
+  description?: string;
+  /** 按钮语义风格。 */
+  tone?: PluginActionTone;
+  /** 可选图标（纯文本 / emoji / SVG / iconify / URL）。 */
+  icon?: string;
+  /** 展示位置列表；未声明时按声明处默认位置展示。 */
+  placements?: PluginActionPlacement[];
+  /** 点击前确认弹窗；传字符串时作为确认文案。 */
+  confirm?: string | PluginActionConfirm;
+  /** 异步执行中按钮显示的临时文案。 */
+  busyLabel?: string;
+  /** 声明式后端路由（相对于 `/api/plugins/<id>/backend/`），未注册前端回调时自动请求。 */
+  backendRoute?: string;
+  /** 声明式后端请求方法，默认 `POST`。 */
+  method?: string;
+  /** 声明式外部链接（`http(s):`），点击后在新标签页打开。 */
+  openUrl?: string;
+  /** 声明式打开系统设置（`true` 默认打开本插件设置页，或指定面板 ID）。 */
+  openSettings?: boolean | SettingsPanelId;
+  /** 动作执行后是否关闭系统层设置弹窗。 */
+  closeSettingsAfter?: boolean;
+  /** 是否禁用。 */
+  disabled?: boolean;
+  /** 是否处于激活高亮态（如工具栏开关类按钮）。 */
+  active?: boolean;
+  /** 可选徽标文本（如状态计数或简短提示）。 */
+  badge?: string;
+}
+
+/** 动作触发上下文快照。 */
+export interface PluginActionInvocation {
+  actionId: string;
+  placement: PluginActionPlacement | 'settings-field';
+  /** 在设置表单内触发时附带当前未保存草稿，便于「测试连接」等即测即用。 */
+  draft?: PluginConfig;
+  /** 表单字段触发时的字段 key。 */
+  fieldKey?: string;
+}
+
+/** 动作执行结果：可返回提示、回填设置草稿或关闭设置窗。 */
+export interface PluginActionResult {
+  ok?: boolean;
+  message?: string;
+  tone?: 'info' | 'success' | 'warn' | 'error';
+  /** 在设置表单内触发时，按点路径或键浅合并回填到表单控件。 */
+  patch?: PluginConfig;
+  /** 执行后刷新宿主状态视图。 */
+  refresh?: boolean;
+  /** 执行后关闭设置弹窗。 */
+  closeSettings?: boolean;
+}
+
+export type PluginActionReturn = void | string | PluginActionResult;
+
+/** 设置字段/分组的显隐联动规则。 */
+export interface SettingsVisibilityRule {
+  /** 参照字段点路径。 */
+  key: string;
+  equals?: string | number | boolean;
+  notEquals?: string | number | boolean;
+  in?: ReadonlyArray<string | number | boolean>;
+  truthy?: boolean;
+}
+
+/** 主页系统层工具栏上的插件快捷动作视图。 */
+export interface PluginToolbarActionView extends PluginActionSpec {
+  pluginId: string;
+  pluginName: string;
+}
 
 /** 设置字段排布方向：`horizontal` 为左右排布，`vertical` 为上下排布。 */
 export type SettingsLayout = 'horizontal' | 'vertical';
@@ -159,6 +268,30 @@ export interface SettingsField {
   secret?: boolean;
   /** 字段排布方向；省略时继承所属分组/整体设置，未声明时 `list` 及其子字段默认上下排布，其余默认左右排布。 */
   layout?: SettingsLayout;
+  /** 条件显隐规则（满足全部规则时显示）。 */
+  visibleWhen?: SettingsVisibilityRule | SettingsVisibilityRule[];
+  /** `action` 类型按钮文本（缺省回退 `label`）。 */
+  buttonLabel?: string;
+  /** `action` 类型触发的动作 ID（缺省回退字段 `key`）。 */
+  actionId?: string;
+  /** `action` 类型按钮风格。 */
+  tone?: PluginActionTone;
+  /** `action` 类型图标。 */
+  icon?: string;
+  /** `action` 类型确认提示。 */
+  confirm?: string | PluginActionConfirm;
+  /** `action` 类型执行中提示文案。 */
+  busyLabel?: string;
+  /** `action` 类型直连后端路由。 */
+  backendRoute?: string;
+  /** `action` 类型 HTTP 方法。 */
+  method?: string;
+  /** `action` 类型直接打开链接。 */
+  openUrl?: string;
+  /** `action` 类型打开系统设置。 */
+  openSettings?: boolean | SettingsPanelId;
+  /** `action` 类型执行后是否关闭设置弹窗。 */
+  closeSettingsAfter?: boolean;
 }
 
 /** 设置分组：设置页内按分组呈现的分栏。 */
@@ -168,7 +301,11 @@ export interface SettingsSection {
   description?: string;
   /** 分组内字段的默认排布方向；可被单个字段的 `layout` 覆盖。 */
   layout?: SettingsLayout;
+  /** 分组条件显隐规则。 */
+  visibleWhen?: SettingsVisibilityRule | SettingsVisibilityRule[];
   fields: SettingsField[];
+  /** 分组末尾附带的自定义动作按钮。 */
+  actions?: PluginActionSpec[];
 }
 
 /** 插件设置契约：声明后核心在设置页渲染图形化表单。 */
@@ -177,6 +314,8 @@ export interface PluginSettingsSchema {
   /** 插件设置表单的默认排布方向；可被分组或单个字段的 `layout` 覆盖。 */
   layout?: SettingsLayout;
   sections: SettingsSection[];
+  /** 挂载到该插件设置页头部/底部的自定义动作按钮。 */
+  actions?: PluginActionSpec[];
 }
 
 /** 提示用户安装或启用的前置插件；不会自动安装。 */
@@ -212,6 +351,8 @@ export interface PluginManifest {
   /** 插件主页或仓库地址。 */
   website?: string;
   prerequisites?: PluginPrerequisite[];
+  /** 声明式自定义动作按钮（可出现在插件行、设置页或工具栏）。 */
+  actions?: PluginActionSpec[];
 }
 
 /**
@@ -321,6 +462,10 @@ export interface PluginRuntimeView {
   info?: PluginInfo;
   /** 安装来源记录。 */
   origin?: PluginOrigin;
+  /** 插件声明及运行时注册的自定义动作列表。 */
+  actions?: PluginActionSpec[];
+  /** 是否存在可用的设置页分栏。 */
+  hasSettings?: boolean;
 }
 
 /** 网络环境定义（内网 / 外网 / 自定义）。 */
@@ -516,6 +661,12 @@ export interface PluginSettingsEntryView {
   data: PluginConfig;
   /** 插件声明的设置契约；未声明时为 undefined。 */
   schema?: PluginSettingsSchema;
+  /** 插件的自定义设置动作按钮。 */
+  actions?: PluginActionSpec[];
+  /** 插件是否声明了 `data.settings` 权限。 */
+  hasSettingsPermission?: boolean;
+  /** 插件是否具备服务端后端。 */
+  hasBackend?: boolean;
 }
 
 /** 设置数据的展示视图。 */
@@ -534,6 +685,8 @@ export interface HostState {
   version: string;
   /** 设置数据视图（含孤立项），供系统层管理。 */
   settings: PluginSettingsStateView;
+  /** 系统层角落工具栏中展示的插件快捷动作。 */
+  toolbarActions?: PluginToolbarActionView[];
   error?: string;
 }
 

@@ -18,6 +18,7 @@ import {
   createDefaultNav,
   findBuiltin,
   isBaseLayerPlugin,
+  isSafeHref,
   mergePluginInfo,
   pluginInfoFromManifest,
   validateNavData,
@@ -33,15 +34,22 @@ import type {
   InstallResult,
   NavData,
   NavWriteResult,
+  OpenSettingsOptions,
+  PluginActionInvocation,
+  PluginActionPlacement,
+  PluginActionResult,
+  PluginActionSpec,
   PluginConfig,
   PluginEntry,
   PluginManifest,
   PluginOrigin,
   PluginRuntimeView,
+  PluginToolbarActionView,
   PluginUpdateResult,
   PluginUnmountReason,
   RepositoryInstallResult,
   RepositoryPreview,
+  RuntimePluginAction,
   ServerState,
   SettingsPanelId,
   StartpageApi,
@@ -153,12 +161,40 @@ function ensureRoot(documentImpl: Document): HTMLElement {
   return root;
 }
 
+function toSerializableActionSpec(
+  action: PluginActionSpec | RuntimePluginAction,
+  defaultPlacements: PluginActionPlacement[],
+): PluginActionSpec {
+  const spec: PluginActionSpec = {
+    id: action.id,
+    label: action.label,
+    placements: action.placements && action.placements.length > 0
+      ? [...action.placements]
+      : [...defaultPlacements],
+  };
+  if (action.description) spec.description = action.description;
+  if (action.tone) spec.tone = action.tone;
+  if (action.icon) spec.icon = action.icon;
+  if (action.confirm !== undefined) spec.confirm = action.confirm;
+  if (action.busyLabel) spec.busyLabel = action.busyLabel;
+  if (action.backendRoute) spec.backendRoute = action.backendRoute;
+  if (action.method) spec.method = action.method;
+  if (action.openUrl) spec.openUrl = action.openUrl;
+  if (action.openSettings !== undefined) spec.openSettings = action.openSettings;
+  if (action.closeSettingsAfter) spec.closeSettingsAfter = true;
+  if (action.disabled) spec.disabled = true;
+  if (action.active) spec.active = true;
+  if (action.badge) spec.badge = action.badge;
+  return spec;
+}
+
 export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private readonly api: StartpageApi;
   private readonly root: HTMLElement;
   private readonly documentImpl: Document;
   private readonly storage: Storage | null;
   private readonly previewStorage: Storage | null;
+  private readonly fetchImpl: typeof fetch | undefined;
   private removePreview?: () => void;
   private readonly loader: PluginLoader;
   private readonly layers: LayerStack;
@@ -171,6 +207,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   readonly bus = new PluginEventBus();
 
   private readonly runtimes = new Map<string, PluginRuntime>();
+  private readonly runtimeActions = new Map<string, RuntimePluginAction[]>();
   private readonly listeners = new Set<(state: HostState) => void>();
   private readonly navListeners = new Set<() => void>();
   private readonly settingsListeners = new Set<() => void>();
@@ -192,6 +229,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     this.documentImpl = options.document ?? document;
     this.root = options.root ?? ensureRoot(this.documentImpl);
     this.storage = options.storage === undefined ? resolveStorage() : options.storage;
+    this.fetchImpl = options.fetchImpl;
     try { this.previewStorage = this.documentImpl.defaultView?.sessionStorage ?? null; }
     catch { this.previewStorage = null; }
     this.theme = new ThemeController({ storage: this.storage, document: this.documentImpl });
@@ -210,6 +248,18 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     const plugins = (this.serverState?.plugins ?? []).map((entry, order) =>
       this.toRuntimeView(entry, order, conflicts),
     );
+    const toolbarActions: PluginToolbarActionView[] = [];
+    for (const plugin of plugins) {
+      if (!plugin.enabled) continue;
+      for (const action of plugin.actions ?? []) {
+        if (!action.placements?.includes('toolbar')) continue;
+        toolbarActions.push({
+          ...action,
+          pluginId: plugin.id,
+          pluginName: plugin.name,
+        });
+      }
+    }
     const state: HostState = {
       phase: this.phase,
       auth: { ...this.auth },
@@ -219,9 +269,46 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
       theme: this.theme.get(),
       version: this.serverState?.meta.version ?? APP_VERSION,
       settings: this.buildSettingsView(),
+      ...(toolbarActions.length > 0 ? { toolbarActions } : {}),
     };
     if (this.error) state.error = this.error;
     return state;
+  }
+
+  private mergedActionsFor(
+    pluginId: string,
+    manifest: PluginManifest | undefined,
+  ): PluginActionSpec[] {
+    const byId = new Map<string, PluginActionSpec>();
+    for (const action of manifest?.actions ?? []) {
+      const spec = toSerializableActionSpec(action, ['plugins-row']);
+      byId.set(spec.id, spec);
+    }
+    for (const action of this.runtimeActions.get(pluginId) ?? []) {
+      const spec = toSerializableActionSpec(action, ['plugins-row']);
+      byId.set(spec.id, spec);
+    }
+    return [...byId.values()];
+  }
+
+  private settingsActionsFor(
+    pluginId: string,
+    manifest: PluginManifest | undefined,
+  ): PluginActionSpec[] {
+    const byId = new Map<string, PluginActionSpec>();
+    for (const action of manifest?.settings?.actions ?? []) {
+      const spec = toSerializableActionSpec(action, ['settings-footer']);
+      byId.set(spec.id, spec);
+    }
+    for (const action of this.mergedActionsFor(pluginId, manifest)) {
+      if (
+        action.placements?.includes('settings-header') ||
+        action.placements?.includes('settings-footer')
+      ) {
+        byId.set(action.id, action);
+      }
+    }
+    return [...byId.values()];
   }
 
   /** 构造设置数据视图：包含所有插件设置项与孤立项。 */
@@ -229,28 +316,41 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     const state = this.serverState;
     if (!state) return { pluginOrder: [], entries: [] };
     const settings = state.settings;
-    const ordered = [
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of [
       ...settings.pluginOrder,
-      ...Object.keys(settings.pluginSettings).filter(
-        (id) => !settings.pluginOrder.includes(id),
-      ),
-    ];
+      ...state.plugins.map((plugin) => plugin.id),
+      ...Object.keys(settings.pluginSettings),
+    ]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
     const entries: PluginSettingsEntryView[] = [];
     for (const id of ordered) {
       const entry = settings.pluginSettings[id];
-      if (!entry) continue;
       const plugin = state.plugins.find((item) => item.id === id);
       const manifest = this.runtimes.get(id)?.manifest ?? plugin?.manifest;
+      const permissions = manifest?.permissions ?? [];
+      const hasSettingsPermission = permissions.includes(DATA_SETTINGS_PERMISSION);
+      const settingsActions = plugin ? this.settingsActionsFor(id, manifest) : [];
+      if (!entry && (!plugin || (!manifest?.settings && settingsActions.length === 0 && !hasSettingsPermission))) {
+        continue;
+      }
       const name = manifest?.name ?? findBuiltin(id)?.name ?? id;
       const view: PluginSettingsEntryView = {
         pluginId: id,
         name,
         exists: Boolean(plugin),
         pluginEnabled: Boolean(plugin?.enabled),
-        enabled: entry.enabled,
-        data: { ...entry.data },
+        enabled: entry ? entry.enabled : true,
+        data: entry ? { ...entry.data } : {},
       };
       if (manifest?.settings) view.schema = manifest.settings;
+      if (settingsActions.length > 0) view.actions = settingsActions;
+      if (hasSettingsPermission) view.hasSettingsPermission = true;
+      if (plugin?.backend) view.hasBackend = true;
       entries.push(view);
     }
     return { pluginOrder: [...settings.pluginOrder], entries };
@@ -309,6 +409,18 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     if (entry.backend) view.backend = entry.backend;
     if (manifest?.workArea) view.workArea = manifest.workArea;
     if (runtime?.error) view.error = { ...runtime.error };
+    const actions = this.mergedActionsFor(entry.id, manifest);
+    if (actions.length > 0) view.actions = actions;
+    const settingsActions = this.settingsActionsFor(entry.id, manifest);
+    const hasSettingsData = Object.keys(this.serverState?.settings.pluginSettings[entry.id]?.data ?? {}).length > 0;
+    if (
+      manifest?.settings ||
+      settingsActions.length > 0 ||
+      view.permissions.includes(DATA_SETTINGS_PERMISSION) ||
+      hasSettingsData
+    ) {
+      view.hasSettings = true;
+    }
     return view;
   }
 
@@ -501,6 +613,7 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private async teardownRuntimes(): Promise<void> {
     const runtimes = [...this.runtimes.values()];
     this.runtimes.clear();
+    this.runtimeActions.clear();
     await Promise.allSettled(runtimes.map((runtime) => runtime.unmount('shutdown')));
     this.layers.clear();
     this.notify();
@@ -1355,16 +1468,141 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
 
   // ---------------------------------------------------------------- 系统层与主题
 
-  openSettings(panel?: SettingsPanelId): void {
+  openSettings(panel?: SettingsPanelId, options?: OpenSettingsOptions): void {
     if (!this.systemLayer) {
       console.warn('[startpage] 系统层尚未挂载，无法打开设置面板');
       return;
     }
     try {
-      this.systemLayer.open(panel);
+      this.systemLayer.open(panel, options);
     } catch (error) {
       console.error('[startpage] 打开设置面板失败', error);
     }
+  }
+
+  syncPluginActions(pluginId: string, actions: RuntimePluginAction[]): void {
+    if (actions.length === 0) this.runtimeActions.delete(pluginId);
+    else this.runtimeActions.set(pluginId, [...actions]);
+    this.notify();
+  }
+
+  async invokePluginAction(
+    pluginId: string,
+    invocation: PluginActionInvocation,
+    specOverride?: PluginActionSpec,
+  ): Promise<PluginActionResult> {
+    const entry = this.serverState?.plugins.find((plugin) => plugin.id === pluginId);
+    const runtime = this.runtimes.get(pluginId);
+    const manifest = runtime?.manifest ?? entry?.manifest;
+    const spec =
+      specOverride ??
+      this.mergedActionsFor(pluginId, manifest).find((item) => item.id === invocation.actionId) ??
+      this.settingsActionsFor(pluginId, manifest).find((item) => item.id === invocation.actionId);
+
+    const dynamic = runtime?.getRuntimeAction(invocation.actionId);
+    let result: PluginActionResult;
+    try {
+      if (dynamic?.onClick) {
+        result = (await runtime!.invokeAction(invocation)) ?? { ok: true };
+      } else if (spec?.openUrl) {
+        if (!isSafeHref(spec.openUrl)) {
+          return { ok: false, tone: 'error', message: '链接协议不受支持' };
+        }
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(spec.openUrl, '_blank', 'noopener,noreferrer');
+        }
+        result = { ok: true };
+      } else if (spec?.openSettings !== undefined) {
+        if (spec.openSettings === true) {
+          this.openSettings('plugin-settings', { pluginId });
+        } else if (typeof spec.openSettings === 'string') {
+          this.openSettings(
+            spec.openSettings,
+            spec.openSettings === 'plugin-settings' ? { pluginId } : undefined,
+          );
+        }
+        result = { ok: true };
+      } else if (spec?.backendRoute) {
+        const method = (spec.method ?? 'POST').toUpperCase();
+        const routePath = spec.backendRoute.replace(/^\/+/, '');
+        const url = `/api/plugins/${encodeURIComponent(pluginId)}/backend/${routePath}`;
+        const fetchFn = this.fetchImpl ?? globalThis.fetch;
+        if (typeof fetchFn !== 'function') {
+          return { ok: false, tone: 'error', message: '当前环境不支持网络请求' };
+        }
+        const init: RequestInit = {
+          method,
+          credentials: 'same-origin',
+        };
+        if (method !== 'GET' && method !== 'HEAD') {
+          init.headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+          init.body = JSON.stringify(invocation);
+        } else {
+          init.headers = { Accept: 'application/json' };
+        }
+        const response = await fetchFn(url, init);
+        const text = await response.text();
+        let parsed: unknown;
+        if (text.trim()) {
+          try {
+            parsed = JSON.parse(text) as unknown;
+          } catch {
+            parsed = text;
+          }
+        }
+        if (isRecord(parsed)) {
+          result = {
+            ok: response.ok && (typeof parsed.ok === 'boolean' ? parsed.ok : true),
+            ...(typeof parsed.message === 'string'
+              ? { message: parsed.message }
+              : typeof parsed.error === 'string'
+                ? { message: parsed.error }
+                : {}),
+            ...(typeof parsed.tone === 'string'
+              ? { tone: parsed.tone as PluginActionResult['tone'] }
+              : !response.ok
+                ? { tone: 'error' as const }
+                : {}),
+            ...(isRecord(parsed.patch) ? { patch: parsed.patch as PluginConfig } : {}),
+            ...(parsed.refresh === true ? { refresh: true } : {}),
+            ...(parsed.closeSettings === true ? { closeSettings: true } : {}),
+          };
+        } else {
+          result = {
+            ok: response.ok,
+            ...(typeof parsed === 'string' && parsed.trim()
+              ? { message: parsed.trim() }
+              : !response.ok
+                ? { message: `请求失败（HTTP ${response.status}）` }
+                : {}),
+            ...(!response.ok ? { tone: 'error' as const } : {}),
+          };
+        }
+      } else if (runtime?.hasActionHandler(invocation.actionId)) {
+        result = (await runtime.invokeAction(invocation)) ?? { ok: true };
+      } else if (entry?.backend && this.api.invokePluginAction) {
+        result = await this.request(() => this.api.invokePluginAction!(pluginId, invocation));
+      } else {
+        return { ok: false, tone: 'warn', message: '插件未实现该动作处理器' };
+      }
+    } catch (error) {
+      return { ok: false, tone: 'error', message: errorMessage(error) };
+    }
+
+    if (spec?.closeSettingsAfter || result.closeSettings) {
+      this.closeSettings();
+    }
+    if (result.refresh) {
+      try {
+        const state = await this.request(() => this.api.getState());
+        this.applyServerState(state);
+        if (this.started) await this.syncRuntimes();
+        this.notify();
+      } catch (error) {
+        console.warn('[startpage] 动作执行后刷新状态失败', error);
+      }
+    }
+    return result;
   }
 
   closeSettings(): void {
@@ -1498,13 +1736,14 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
   private async removeRuntime(pluginId: string, reason: PluginUnmountReason): Promise<void> {
     const runtime = this.runtimes.get(pluginId);
     this.runtimes.delete(pluginId);
+    this.runtimeActions.delete(pluginId);
     if (runtime) await runtime.unmount(reason);
     // 卸载后清除该插件写入的设置页样式令牌，恢复主题默认外观。
     this.settingsStyle.clear(pluginId);
     this.layers.remove(pluginId);
   }
 
-  toast(message: string, tone?: 'info' | 'warn' | 'error'): void {
+  toast(message: string, tone?: 'info' | 'success' | 'warn' | 'error'): void {
     this.toasts.show(message, tone ?? 'info');
   }
 

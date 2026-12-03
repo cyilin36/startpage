@@ -11,6 +11,10 @@ import type {
   InstallResult,
   NavData,
   NavPackage,
+  OpenSettingsOptions,
+  PluginActionInvocation,
+  PluginActionResult,
+  PluginActionSpec,
   PluginConfig,
   PluginUpdateResult,
   RepositoryPreview,
@@ -83,8 +87,14 @@ export interface StartpageHost {
   /** 安全模式：仅加载系统层与基础层插件，并持久化标记。 */
   setSafeMode(enabled: boolean): Promise<void>;
 
-  openSettings(panel?: SettingsPanelId): void;
+  openSettings(panel?: SettingsPanelId, options?: OpenSettingsOptions): void;
   closeSettings(): void;
+  /** 触发插件自定义动作（供系统层设置页、插件列表、工具栏统一调度）。 */
+  invokePluginAction(
+    pluginId: string,
+    invocation: PluginActionInvocation,
+    specOverride?: PluginActionSpec,
+  ): Promise<PluginActionResult>;
 
   login(password: string): Promise<{ ok: boolean; error?: string }>;
   logout(): Promise<void>;

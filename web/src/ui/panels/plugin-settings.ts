@@ -10,7 +10,10 @@ import {
   coerceFieldValue,
   createDefaultListItem,
   defaultFieldValue,
+  evaluateVisibility,
   getSettingValue,
+  isNonDataField,
+  isPlainObject,
   mergeSettingsData,
   type SettingsFileEntry,
   readFieldValue,
@@ -23,13 +26,18 @@ import {
 } from '@shared';
 import type {
   HostState,
+  OpenSettingsOptions,
+  PluginActionResult,
+  PluginActionSpec,
   PluginConfig,
   PluginSettingsEntryView,
   SettingsField,
   SettingsFileValue,
   SettingsLayout,
   SettingsListItem,
+  SettingsVisibilityRule,
 } from '@shared';
+import { createPluginActionButton } from '../action-button';
 import { createColorPicker } from '../color-picker';
 import type { Panel, UiContext } from '../context';
 import { el, messageOf, setBusy } from '../dom';
@@ -37,14 +45,19 @@ import { el, messageOf, setBusy } from '../dom';
 interface FieldControl {
   node: HTMLElement;
   field: SettingsField;
+  isData: boolean;
   read(): unknown;
   setDefault(): void;
+  setValue?(value: unknown): void;
 }
 
 interface FieldRenderContext {
+  pluginId: string;
   getData(): PluginConfig;
   registerDynamicSelect(refresh: () => void): void;
   refreshDynamicSelects(): void;
+  applyPatch(patch: PluginConfig): void;
+  ui: UiContext;
 }
 
 function formatFileSize(size: number): string {
@@ -104,18 +117,70 @@ function renderField(
   const controlId = `${idPrefix}-${field.key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
   label.htmlFor = controlId;
   wrapper.appendChild(label);
-  if (field.description) {
+  if (field.description && field.type !== 'info') {
     const desc = el('p', 'sp-field-desc', field.description);
     wrapper.appendChild(desc);
   }
   const control = el('div', 'sp-field-control');
   wrapper.appendChild(control);
 
-  let read: () => unknown;
-  let setDefault: () => void;
-  const current = readFieldValue(data, field);
+  let read: () => unknown = () => null;
+  let setDefault: () => void = () => {};
+  let setValue: ((value: unknown) => void) | undefined;
+  const isData = !isNonDataField(field);
+  const current = isData ? readFieldValue(data, field) : null;
 
   switch (field.type) {
+    case 'info': {
+      const text = typeof field.default === 'string' ? field.default : (field.description ?? '');
+      const box = el('div', 'sp-field-info', text);
+      control.appendChild(box);
+      break;
+    }
+    case 'action': {
+      const row = el('div', 'sp-field-action-row');
+      const actionStatus = el('span', 'sp-muted sp-field-action-status');
+      actionStatus.setAttribute('role', 'status');
+      const spec: PluginActionSpec = {
+        id: field.actionId ?? field.key,
+        label: field.buttonLabel ?? field.label,
+        ...(field.description ? { description: field.description } : {}),
+        ...(field.tone ? { tone: field.tone } : {}),
+        ...(field.icon ? { icon: field.icon } : {}),
+        ...(field.confirm !== undefined ? { confirm: field.confirm } : {}),
+        ...(field.busyLabel ? { busyLabel: field.busyLabel } : {}),
+        ...(field.backendRoute ? { backendRoute: field.backendRoute } : {}),
+        ...(field.method ? { method: field.method } : {}),
+        ...(field.openUrl ? { openUrl: field.openUrl } : {}),
+        ...(field.openSettings !== undefined ? { openSettings: field.openSettings } : {}),
+        ...(field.closeSettingsAfter ? { closeSettingsAfter: true } : {}),
+      };
+      const button = createPluginActionButton({
+        pluginId: context.pluginId,
+        spec,
+        placement: 'settings-field',
+        small: true,
+        host: context.ui.host,
+        confirm: context.ui.confirm,
+        toast: context.ui.toast,
+        getDraft: context.getData,
+        fieldKey: field.key,
+        onStart: () => {
+          actionStatus.textContent = '';
+        },
+        onResult: (result) => {
+          if (result.patch) context.applyPatch(result.patch);
+          if (result.message) actionStatus.textContent = result.message;
+          else if (result.ok === false) actionStatus.textContent = '执行失败';
+        },
+        onError: (msg) => {
+          actionStatus.textContent = `失败：${msg}`;
+        },
+      });
+      row.append(button, actionStatus);
+      control.appendChild(row);
+      break;
+    }
     case 'list': {
       const box = el('div', 'sp-list-box');
       const itemsNode = el('div', 'sp-list-items');
@@ -178,6 +243,7 @@ function renderField(
       read = () => rows.map(({ item, controls }) => {
         const next: SettingsListItem = { ...item };
         for (const childControl of controls) {
+          if (!childControl.isData) continue;
           setSettingValue(next, childControl.field.key, childControl.read());
         }
         return next;
@@ -185,6 +251,16 @@ function renderField(
       setDefault = () => {
         rows.length = 0;
         itemsNode.replaceChildren();
+        context.refreshDynamicSelects();
+      };
+      setValue = (value) => {
+        rows.length = 0;
+        itemsNode.replaceChildren();
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            if (isPlainObject(item)) appendItem({ ...(item as SettingsListItem) });
+          }
+        }
         context.refreshDynamicSelects();
       };
       break;
@@ -207,13 +283,19 @@ function renderField(
         input.checked = Boolean(defaultFieldValue(field));
         text.textContent = input.checked ? '开启' : '关闭';
       };
+      setValue = (value) => {
+        input.checked = Boolean(value);
+        text.textContent = input.checked ? '开启' : '关闭';
+      };
       break;
     }
     case 'select': {
       const select = el('select', 'sp-select');
       select.id = controlId;
+      let initialized = false;
       const refresh = (): void => {
-        const currentValue = select.value || String(current);
+        const currentValue = initialized ? select.value : String(current ?? '');
+        initialized = true;
         select.replaceChildren();
         for (const option of resolveSelectOptions(field, context.getData())) {
           const node = el('option', undefined, option.label);
@@ -230,6 +312,11 @@ function renderField(
       setDefault = () => {
         select.value = String(defaultFieldValue(field));
         if (select.value !== String(defaultFieldValue(field))) select.value = select.options[0]?.value ?? '';
+      };
+      setValue = (value) => {
+        const next = String(value ?? '');
+        select.value = next;
+        if (select.value !== next) select.value = select.options[0]?.value ?? '';
       };
       break;
     }
@@ -255,6 +342,10 @@ function renderField(
           input.value = String(defaultFieldValue(field));
           output.textContent = input.value;
         };
+        setValue = (value) => {
+          input.value = String(value ?? defaultFieldValue(field));
+          output.textContent = input.value;
+        };
         break;
       }
       const input = el('input', 'sp-input');
@@ -268,6 +359,9 @@ function renderField(
       read = () => (input.value.trim() === '' ? Number.NaN : Number(input.value));
       setDefault = () => {
         input.value = String(defaultFieldValue(field));
+      };
+      setValue = (value) => {
+        input.value = value === undefined || value === null ? '' : String(value);
       };
       break;
     }
@@ -287,6 +381,9 @@ function renderField(
       setDefault = () => {
         textarea.value = String(defaultFieldValue(field));
       };
+      setValue = (value) => {
+        textarea.value = String(value ?? '');
+      };
       break;
     }
     case 'color': {
@@ -294,6 +391,7 @@ function renderField(
       control.appendChild(picker.node);
       read = picker.read;
       setDefault = () => picker.setValue(String(defaultFieldValue(field)));
+      setValue = (value) => picker.setValue(String(value ?? ''));
       break;
     }
     case 'file': {
@@ -413,12 +511,26 @@ function renderField(
         input.value = '';
         updateView();
       };
+      setValue = (value) => {
+        invalidateRead();
+        selected = multiple
+          ? Array.isArray(value)
+            ? (value as SettingsFileEntry[])
+            : []
+          : value && !Array.isArray(value)
+            ? [value as SettingsFileEntry]
+            : [];
+        input.value = '';
+        updateView();
+      };
       break;
     }
+    case 'password':
     default: {
       const input = el('input', 'sp-input');
-      input.type = field.secret ? 'password' : 'text';
-      if (field.secret) input.autocomplete = 'off';
+      const isPassword = field.type === 'password' || Boolean(field.secret);
+      input.type = isPassword ? 'password' : 'text';
+      if (isPassword) input.autocomplete = 'off';
       input.id = controlId;
       if (field.placeholder) input.placeholder = field.placeholder;
       if (field.maxLength !== undefined) input.maxLength = field.maxLength;
@@ -428,11 +540,14 @@ function renderField(
       setDefault = () => {
         input.value = String(defaultFieldValue(field));
       };
+      setValue = (value) => {
+        input.value = String(value ?? '');
+      };
       break;
     }
   }
 
-  return { node: wrapper, field, read, setDefault };
+  return { node: wrapper, field, isData, read, setDefault, ...(setValue ? { setValue } : {}) };
 }
 
 export function createPluginSettingsPanel(ctx: UiContext): Panel {
@@ -497,7 +612,29 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     }
   }
 
-  function renderHeader(entry: PluginSettingsEntryView): HTMLElement {
+  function collectEntryActions(entry: PluginSettingsEntryView): PluginActionSpec[] {
+    const byId = new Map<string, PluginActionSpec>();
+    for (const action of entry.schema?.actions ?? []) {
+      byId.set(action.id, {
+        ...action,
+        placements: action.placements?.length ? action.placements : ['settings-footer'],
+      });
+    }
+    for (const action of entry.actions ?? []) {
+      byId.set(action.id, action);
+    }
+    return [...byId.values()];
+  }
+
+  function renderHeader(
+    entry: PluginSettingsEntryView,
+    headerActions: readonly PluginActionSpec[],
+    actionBridge: {
+      getDraft: () => PluginConfig;
+      applyPatch: (patch: PluginConfig) => void;
+      setStatus: (message: string) => void;
+    },
+  ): HTMLElement {
     const header = el('div', 'sp-settings-card-head');
     const title = el('div', 'sp-settings-title');
     title.append(el('strong', undefined, entry.name), el('code', 'sp-chip', entry.pluginId));
@@ -506,6 +643,26 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     header.appendChild(title);
 
     if (entry.exists) {
+      const right = el('div', 'sp-settings-head-actions');
+      for (const spec of headerActions) {
+        right.appendChild(
+          createPluginActionButton({
+            pluginId: entry.pluginId,
+            spec: entry.pluginEnabled ? spec : { ...spec, disabled: true },
+            placement: 'settings-header',
+            small: true,
+            host,
+            confirm: ctx.confirm,
+            toast: ctx.toast,
+            getDraft: actionBridge.getDraft,
+            onResult: (result) => {
+              if (result.patch) actionBridge.applyPatch(result.patch);
+              if (result.message) actionStatusText(actionBridge, result);
+            },
+            onError: (msg) => actionBridge.setStatus(`操作失败：${msg}`),
+          }),
+        );
+      }
       const switchLabel = el('label', 'sp-switch');
       const input = el('input', 'sp-switch-input');
       input.type = 'checkbox';
@@ -527,9 +684,17 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
           });
       });
       switchLabel.append(input, slider, text);
-      header.appendChild(switchLabel);
+      right.appendChild(switchLabel);
+      header.appendChild(right);
     }
     return header;
+  }
+
+  function actionStatusText(
+    bridge: { setStatus: (message: string) => void },
+    result: PluginActionResult,
+  ): void {
+    if (result.message) bridge.setStatus(result.message);
   }
 
   function renderOrphan(entry: PluginSettingsEntryView): HTMLElement {
@@ -567,37 +732,151 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     const currentRevision = ++renderRevision;
     main.replaceChildren();
     main.dataset.settingsId = entry.pluginId;
-    main.appendChild(renderHeader(entry));
+
+    const allActions = collectEntryActions(entry);
+    const headerActions = allActions.filter((action) => action.placements?.includes('settings-header'));
+    const footerActions = allActions.filter(
+      (action) => !action.placements || action.placements.includes('settings-footer'),
+    );
+
+    const actionBridge = {
+      getDraft: () => cloneSettingsData(entry.data),
+      applyPatch: (_patch: PluginConfig) => {},
+      setStatus: (_message: string) => {},
+    };
+
+    main.appendChild(renderHeader(entry, headerActions, actionBridge));
 
     if (!entry.exists) {
       main.appendChild(renderOrphan(entry));
       return;
     }
     const schema = entry.schema;
-    if (!schema) return;
+    if (!schema) {
+      if (footerActions.length > 0) {
+        const status = el('span', 'sp-muted');
+        status.dataset.role = 'entry-status';
+        status.setAttribute('role', 'status');
+        actionBridge.setStatus = (message) => {
+          status.textContent = message;
+        };
+        const actions = el('div', 'sp-row sp-settings-actions');
+        for (const spec of footerActions) {
+          actions.appendChild(
+            createPluginActionButton({
+              pluginId: entry.pluginId,
+              spec: entry.pluginEnabled ? spec : { ...spec, disabled: true },
+              placement: 'settings-footer',
+              host,
+              confirm: ctx.confirm,
+              toast: ctx.toast,
+              getDraft: actionBridge.getDraft,
+              onResult: (result) => {
+                if (result.message) status.textContent = result.message;
+              },
+              onError: (msg) => {
+                status.textContent = `操作失败：${msg}`;
+              },
+            }),
+          );
+        }
+        actions.appendChild(status);
+        main.appendChild(actions);
+      } else {
+        const notice = el('div', 'sp-settings-notice');
+        notice.append(el('p', undefined, '该插件未声明图形化设置表单，仅提供启用开关或自有设置入口。'));
+        main.appendChild(notice);
+      }
+      return;
+    }
     const hasSecrets = schemaHasSecretFields(schema);
 
     const mountSchemaForm = (initialData: PluginConfig): void => {
       const status = el('span', 'sp-muted');
       status.dataset.role = 'entry-status';
       status.setAttribute('role', 'status');
+      actionBridge.setStatus = (message) => {
+        status.textContent = message;
+      };
 
       const controls: FieldControl[] = [];
       const dynamicSelects: Array<() => void> = [];
+      const sectionVisibility: Array<{
+        fieldset: HTMLFieldSetElement;
+        rule?: SettingsVisibilityRule | SettingsVisibilityRule[];
+      }> = [];
+      const fieldVisibility: Array<{
+        control: FieldControl;
+        rule?: SettingsVisibilityRule | SettingsVisibilityRule[];
+      }> = [];
+
+      const readDraft = (): PluginConfig => {
+        const draft = cloneSettingsData(initialData);
+        for (const control of controls) {
+          if (!control.isData) continue;
+          setSettingValue(draft, control.field.key, control.read());
+        }
+        return draft;
+      };
+
+      const syncVisibility = (): void => {
+        const draft = readDraft();
+        for (const item of sectionVisibility) {
+          item.fieldset.hidden = !evaluateVisibility(item.rule, draft);
+        }
+        for (const item of fieldVisibility) {
+          item.control.node.hidden = !evaluateVisibility(item.rule, draft);
+        }
+      };
+
+      const applyPatch = (patch: PluginConfig): void => {
+        const merged = cloneSettingsData(readDraft());
+        const applyFlatOrNested = (target: PluginConfig, prefix: string, value: unknown): void => {
+          if (isPlainObject(value) && !controls.some((c) => c.field.key === prefix)) {
+            for (const [k, v] of Object.entries(value)) {
+              applyFlatOrNested(target, prefix ? `${prefix}.${k}` : k, v);
+            }
+            return;
+          }
+          setSettingValue(target, prefix, value);
+        };
+        for (const [key, value] of Object.entries(patch)) {
+          applyFlatOrNested(merged, key, value);
+        }
+        for (const control of controls) {
+          if (!control.isData || !control.setValue) continue;
+          const nextValue = getSettingValue(merged, control.field.key);
+          if (nextValue !== undefined) {
+            setSettingValue(initialData, control.field.key, nextValue);
+            control.setValue(nextValue);
+          }
+        }
+        for (const refresh of dynamicSelects) refresh();
+        syncVisibility();
+      };
+
+      actionBridge.getDraft = readDraft;
+      actionBridge.applyPatch = applyPatch;
+
       const context: FieldRenderContext = {
-        getData: () => {
-          const draft = cloneSettingsData(initialData);
-          for (const control of controls) setSettingValue(draft, control.field.key, control.read());
-          return draft;
-        },
+        pluginId: entry.pluginId,
+        getData: readDraft,
         registerDynamicSelect: (refresh) => dynamicSelects.push(refresh),
         refreshDynamicSelects: () => {
           for (const refresh of dynamicSelects) refresh();
         },
+        applyPatch,
+        ui: ctx,
       };
       const form = el('div', 'sp-settings-sections');
-      form.addEventListener('input', () => context.refreshDynamicSelects());
-      form.addEventListener('change', () => context.refreshDynamicSelects());
+      form.addEventListener('input', () => {
+        context.refreshDynamicSelects();
+        syncVisibility();
+      });
+      form.addEventListener('change', () => {
+        context.refreshDynamicSelects();
+        syncVisibility();
+      });
 
       for (const section of schema.sections) {
         const fieldset = el('fieldset', 'sp-settings-section');
@@ -611,69 +890,131 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
         for (const field of fields) {
           const control = renderField(field, initialData, context, 'sp-field', sectionLayout);
           controls.push(control);
+          if (field.visibleWhen) {
+            fieldVisibility.push({ control, rule: field.visibleWhen });
+          }
           fieldset.appendChild(control.node);
+        }
+        if (section.actions && section.actions.length > 0) {
+          const sectionActions = el('div', 'sp-row sp-section-actions');
+          for (const spec of section.actions) {
+            sectionActions.appendChild(
+              createPluginActionButton({
+                pluginId: entry.pluginId,
+                spec: entry.pluginEnabled ? spec : { ...spec, disabled: true },
+                placement: 'settings-footer',
+                small: true,
+                host,
+                confirm: ctx.confirm,
+                toast: ctx.toast,
+                getDraft: readDraft,
+                onResult: (result) => {
+                  if (result.patch) applyPatch(result.patch);
+                  if (result.message) status.textContent = result.message;
+                },
+                onError: (msg) => {
+                  status.textContent = `操作失败：${msg}`;
+                },
+              }),
+            );
+          }
+          fieldset.appendChild(sectionActions);
+        }
+        if (section.visibleWhen) {
+          sectionVisibility.push({ fieldset, rule: section.visibleWhen });
         }
         form.appendChild(fieldset);
       }
       main.appendChild(form);
+      syncVisibility();
 
       const actions = el('div', 'sp-row sp-settings-actions');
-      const save = el('button', 'sp-btn sp-btn-primary', '保存');
-      save.type = 'button';
-      save.dataset.action = 'save-settings-data';
-      const reset = el('button', 'sp-btn sp-btn-sm', '恢复默认值');
-      reset.type = 'button';
-      reset.dataset.action = 'reset-settings-defaults';
-      reset.addEventListener('click', () => {
-        for (const control of controls) control.setDefault();
-        status.textContent = '已填入默认值，点击保存后生效';
-      });
-      save.addEventListener('click', () => {
-        if (form.querySelector('[aria-busy="true"]')) {
-          status.textContent = '文件读取中，请稍后保存';
-          return;
-        }
-        const rawData = cloneSettingsData(initialData);
-        for (const control of controls) {
-          setSettingValue(rawData, control.field.key, control.read());
-        }
-        const data = cloneSettingsData(initialData);
-        const errors: string[] = [];
-        for (const control of controls) {
-          const field = control.field;
-          const raw = getSettingValue(rawData, field.key);
-          const coerced = coerceFieldValue(field, raw, rawData);
-          if (!coerced.ok) {
-            errors.push(coerced.error);
-            continue;
+      const hasDataControls = controls.some((control) => control.isData);
+      if (hasDataControls) {
+        const save = el('button', 'sp-btn sp-btn-primary', '保存');
+        save.type = 'button';
+        save.dataset.action = 'save-settings-data';
+        const reset = el('button', 'sp-btn sp-btn-sm', '恢复默认值');
+        reset.type = 'button';
+        reset.dataset.action = 'reset-settings-defaults';
+        reset.addEventListener('click', () => {
+          for (const control of controls) control.setDefault();
+          context.refreshDynamicSelects();
+          syncVisibility();
+          status.textContent = '已填入默认值，点击保存后生效';
+        });
+        save.addEventListener('click', () => {
+          if (form.querySelector('[aria-busy="true"]')) {
+            status.textContent = '文件读取中，请稍后保存';
+            return;
           }
-          setSettingValue(data, control.field.key, coerced.value);
-        }
-        if (errors.length > 0) {
-          status.textContent = errors.slice(0, 3).join('；');
-          ctx.toast('请检查设置项', 'error');
-          return;
-        }
-        setBusy(save, true, '保存中…');
-        status.textContent = '';
-        const commit = hasSecrets
-          ? (() => {
-              const { publicData, secretData } = splitSettingsBySecret(schema, data);
-              return host.setPluginSettingsData(entry.pluginId, publicData, secretData);
-            })()
-          : host.setPluginSettingsData(entry.pluginId, data);
-        void commit
-          .then(() => {
-            status.textContent = '已保存';
-            ctx.toast('设置已保存', 'success');
-            ctx.refresh();
-          })
-          .catch((error: unknown) => {
-            status.textContent = `保存失败：${messageOf(error)}`;
-          })
-          .finally(() => setBusy(save, false));
-      });
-      actions.append(save, reset, status);
+          const rawData = cloneSettingsData(initialData);
+          for (const control of controls) {
+            if (!control.isData) continue;
+            setSettingValue(rawData, control.field.key, control.read());
+          }
+          const data = cloneSettingsData(initialData);
+          const errors: string[] = [];
+          for (const control of controls) {
+            if (!control.isData) continue;
+            const field = control.field;
+            const raw = getSettingValue(rawData, field.key);
+            const coerced = coerceFieldValue(field, raw, rawData);
+            if (!coerced.ok) {
+              errors.push(coerced.error);
+              continue;
+            }
+            setSettingValue(data, control.field.key, coerced.value);
+          }
+          if (errors.length > 0) {
+            status.textContent = errors.slice(0, 3).join('；');
+            ctx.toast('请检查设置项', 'error');
+            return;
+          }
+          setBusy(save, true, '保存中…');
+          status.textContent = '';
+          const commit = hasSecrets
+            ? (() => {
+                const { publicData, secretData } = splitSettingsBySecret(schema, data);
+                return host.setPluginSettingsData(entry.pluginId, publicData, secretData);
+              })()
+            : host.setPluginSettingsData(entry.pluginId, data);
+          void commit
+            .then(() => {
+              status.textContent = '已保存';
+              ctx.toast('设置已保存', 'success');
+              ctx.refresh();
+            })
+            .catch((error: unknown) => {
+              status.textContent = `保存失败：${messageOf(error)}`;
+            })
+            .finally(() => setBusy(save, false));
+        });
+        actions.append(save, reset);
+      }
+
+      for (const spec of footerActions) {
+        actions.appendChild(
+          createPluginActionButton({
+            pluginId: entry.pluginId,
+            spec: entry.pluginEnabled ? spec : { ...spec, disabled: true },
+            placement: 'settings-footer',
+            host,
+            confirm: ctx.confirm,
+            toast: ctx.toast,
+            getDraft: readDraft,
+            onResult: (result) => {
+              if (result.patch) applyPatch(result.patch);
+              if (result.message) status.textContent = result.message;
+            },
+            onError: (msg) => {
+              status.textContent = `操作失败：${msg}`;
+            },
+          }),
+        );
+      }
+
+      actions.appendChild(status);
       main.appendChild(actions);
     };
 
@@ -698,7 +1039,14 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
   }
 
   function render(state: HostState): void {
-    const entries = (state.settings?.entries ?? []).filter(entry => entry.schema || !entry.exists);
+    const entries = (state.settings?.entries ?? []).filter(
+      (entry) =>
+        entry.schema ||
+        (entry.actions?.length ?? 0) > 0 ||
+        entry.hasSettingsPermission ||
+        Object.keys(entry.data).length > 0 ||
+        !entry.exists,
+    );
     nav.replaceChildren();
     main.replaceChildren();
     if (entries.length === 0) {
@@ -716,5 +1064,10 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     render(state);
   }
 
-  return { element, refresh, activate: refresh };
+  function activate(state: HostState, options?: OpenSettingsOptions): void {
+    if (options?.pluginId) selectedId = options.pluginId;
+    render(state);
+  }
+
+  return { element, refresh, activate };
 }
