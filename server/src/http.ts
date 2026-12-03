@@ -195,6 +195,105 @@ export async function readJsonBody(
   }
 }
 
+/** 读取二进制请求体（带体积上限，用于压缩包上传等场景）。 */
+export async function readBinaryBody(
+  req: IncomingMessage,
+  maxBytes: number,
+): Promise<Buffer> {
+  const declared = Number(req.headers['content-length'] ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    req.resume();
+    throw new HttpError(413, `上传文件超过 ${Math.floor(maxBytes / 1024 / 1024)}MB 上限`);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let exceeded = false;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    total += buffer.length;
+    if (total > maxBytes) {
+      exceeded = true;
+      continue;
+    }
+    chunks.push(buffer);
+  }
+  if (exceeded) {
+    throw new HttpError(413, `上传文件超过 ${Math.floor(maxBytes / 1024 / 1024)}MB 上限`);
+  }
+  if (total === 0) throw new HttpError(400, '上传文件不能为空');
+  return Buffer.concat(chunks, total);
+}
+
+/** 从 `multipart/form-data` 请求体提取上传的文件（优先匹配 `file` 或 `archive` 字段）。 */
+export function extractMultipartFile(
+  rawBody: Buffer,
+  contentType: string,
+): { buffer: Buffer; filename?: string } {
+  const boundaryMatch = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
+  const boundary = boundaryMatch?.[1] ?? boundaryMatch?.[2];
+  if (!boundary) {
+    throw new HttpError(400, '无效的表单上传数据');
+  }
+
+  const delimiter = Buffer.from(`--${boundary}`, 'utf8');
+  const headerSep = Buffer.from('\r\n\r\n', 'utf8');
+  let cursor = rawBody.indexOf(delimiter);
+  if (cursor < 0) {
+    throw new HttpError(400, '无效的表单上传数据');
+  }
+
+  let fallback: { buffer: Buffer; filename?: string } | undefined;
+  while (cursor >= 0) {
+    const afterDelimiter = cursor + delimiter.length;
+    if (rawBody.subarray(afterDelimiter, afterDelimiter + 2).equals(Buffer.from('--', 'utf8'))) {
+      break;
+    }
+    const headerStart = rawBody[afterDelimiter] === 0x0d && rawBody[afterDelimiter + 1] === 0x0a
+      ? afterDelimiter + 2
+      : afterDelimiter;
+    const headerEnd = rawBody.indexOf(headerSep, headerStart);
+    if (headerEnd < 0) break;
+
+    const nextDelimiter = rawBody.indexOf(delimiter, headerEnd + headerSep.length);
+    if (nextDelimiter < 0) break;
+
+    let bodyEnd = nextDelimiter;
+    if (bodyEnd >= 2 && rawBody[bodyEnd - 2] === 0x0d && rawBody[bodyEnd - 1] === 0x0a) {
+      bodyEnd -= 2;
+    }
+
+    const headerText = rawBody.subarray(headerStart, headerEnd).toString('utf8');
+    const disposition = /^content-disposition:\s*(.+)$/im.exec(headerText)?.[1] ?? '';
+    const fieldName = /(?:^|;)\s*name="([^"]*)"/i.exec(disposition)?.[1];
+    const filenameStar = /(?:^|;)\s*filename\*=(?:UTF-8''|utf-8'')([^;\r\n]+)/i.exec(disposition)?.[1];
+    const filenamePlain = /(?:^|;)\s*filename="([^"]*)"/i.exec(disposition)?.[1];
+    let filename = filenamePlain;
+    if (filenameStar) {
+      try {
+        filename = decodeURIComponent(filenameStar.trim());
+      } catch {
+        filename = filenameStar.trim();
+      }
+    }
+
+    if (filename !== undefined || fieldName === 'file' || fieldName === 'archive') {
+      const partBuffer = rawBody.subarray(headerEnd + headerSep.length, bodyEnd);
+      if (partBuffer.length > 0) {
+        const candidate = { buffer: partBuffer, ...(filename ? { filename } : {}) };
+        if (fieldName === 'file' || fieldName === 'archive') return candidate;
+        fallback ??= candidate;
+      }
+    }
+
+    cursor = nextDelimiter;
+  }
+
+  if (!fallback) {
+    throw new HttpError(400, '未找到上传的插件压缩包文件');
+  }
+  return fallback;
+}
+
 /** 带超时的 fetch；超时统一转为可读错误。 */
 export async function fetchWithTimeout(
   fetchImpl: typeof fetch,

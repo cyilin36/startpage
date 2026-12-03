@@ -1518,6 +1518,30 @@ ${COLOR_PICKER_STYLES}
   margin-top: 12px;
 }
 
+.sp-upload-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--sp-border);
+  border-radius: var(--sp-radius);
+  background: var(--sp-surface-2);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.sp-upload-row-dragover {
+  border-color: var(--sp-primary);
+  background: color-mix(in srgb, var(--sp-primary) 8%, var(--sp-surface-2));
+}
+
+.sp-upload-hint {
+  margin: 0;
+  color: var(--sp-text-muted);
+  font-size: 12px;
+}
+
 /* ── 冲突页 ─────────────────────────────────────────────────────────── */
 
 .sp-conflict-list {

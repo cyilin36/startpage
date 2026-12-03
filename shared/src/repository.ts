@@ -195,7 +195,7 @@ function readOriginText(
 export function normalizePluginOrigin(raw: unknown): PluginOrigin | undefined {
   if (!isPlainObject(raw)) return undefined;
   const kind = raw.kind;
-  if (kind !== 'builtin' && kind !== 'url' && kind !== 'git') return undefined;
+  if (kind !== 'builtin' && kind !== 'url' && kind !== 'git' && kind !== 'upload') return undefined;
   const source = readOriginText(raw, 'source');
   if (!source) return undefined;
   const origin: PluginOrigin = { kind, source };
@@ -220,6 +220,7 @@ export function originKindLabel(origin: PluginOrigin | undefined): string {
   if (!origin) return '未知';
   if (origin.kind === 'git') return 'git 仓库';
   if (origin.kind === 'url') return '远程脚本';
+  if (origin.kind === 'upload') return '本地上传';
   return '内置';
 }
 

@@ -24,6 +24,7 @@ import type {
   PluginManifest,
   PluginStorageGetResponse,
   PluginStoragePutResponse,
+  PluginUploadResponse,
   RepositoryInstallResponse,
   RepositoryPreviewResponse,
   ServerState,
@@ -345,6 +346,24 @@ export class HttpStartpageApi implements StartpageApi {
       return payload as unknown as RepositoryInstallResponse;
     }
     throw new ApiError('服务端返回的仓库安装格式异常', 200);
+  }
+
+  async uploadPluginArchive(file: Blob | Uint8Array, filename: string): Promise<PluginUploadResponse> {
+    const body: BodyInit = file instanceof Uint8Array ? new Blob([new Uint8Array(file)]) : file;
+    const contentType = file instanceof Blob && file.type ? file.type : 'application/octet-stream';
+    const payload = await this.request<unknown>(API_ROUTES.pluginUpload, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': contentType,
+        'X-Filename': encodeURIComponent(filename || 'plugin-archive.zip'),
+      },
+      body,
+    });
+    if (isRecord(payload) && payload.ok === true && Array.isArray(payload.plugins)) {
+      return payload as unknown as PluginUploadResponse;
+    }
+    throw new ApiError('服务端返回的压缩包解析结果格式异常', 200);
   }
 
   async exportConfig(): Promise<GlobalConfigPackage> {

@@ -8,6 +8,7 @@ import type {
   NavPutResponse,
   PluginStorageGetResponse,
   PluginStoragePutResponse,
+  PluginUploadResponse,
   RepositoryInstallResponse,
   RepositoryPreviewResponse,
 } from './api';
@@ -70,6 +71,8 @@ export interface StartpageApi {
     token: string,
     plugins: string[],
   ): Promise<RepositoryInstallResponse>;
+  /** 上传插件压缩包并解析可安装插件。 */
+  uploadPluginArchive?(file: Blob | Uint8Array, filename: string): Promise<PluginUploadResponse>;
   exportConfig(): Promise<GlobalConfigPackage>;
   importConfig(pkg: GlobalConfigPackage, mode: ImportMode): Promise<ImportResult>;
   resetConfig(): Promise<ServerState>;

@@ -59,9 +59,10 @@ export function isBaseIdentifier(identifier: string): boolean {
   return (BASE_IDENTIFIERS as readonly string[]).includes(identifier);
 }
 
-/** 来源展示文本：内置插件统一显示为「内置」，其余为原始来源地址。 */
+/** 来源展示文本：内置插件统一显示为「内置」，上传包显示压缩包文件名，其余为原始来源地址。 */
 export function sourceLabel(source: PluginSource): string {
   if (source === 'builtin' || source.startsWith('builtin:')) return '内置';
+  if (source.startsWith('upload:')) return source.slice('upload:'.length) || '本地上传';
   return source;
 }
 

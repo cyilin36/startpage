@@ -18,6 +18,7 @@ import type {
   RepositoryCandidate,
   RepositoryMeta,
   ServerState,
+  UploadedPluginCandidate,
 } from './types';
 
 export const API_ROUTES = {
@@ -37,6 +38,7 @@ export const API_ROUTES = {
   backendRoute: (id: string, route: string) => `/api/plugins/${encodeURIComponent(id)}/backend/${route.replace(/^\/+/, '')}`,
   pluginStorage: (id: string) => `/api/plugins/${encodeURIComponent(id)}/storage`,
   pluginMirror: '/api/plugins/mirror',
+  pluginUpload: '/api/plugins/upload',
   pluginRepositoryPreview: '/api/plugins/repository/preview',
   pluginRepositoryInstall: '/api/plugins/repository/install',
   pluginAsset: (file: string) => `/api/plugins/assets/${encodeURIComponent(file)}`,
@@ -166,6 +168,15 @@ export interface RepositoryInstallResponse {
   ok: true;
   /** 已保存为本地插件资源的插件；核心据此装载校验清单。 */
   plugins: RepositoryInstallPlugin[];
+}
+
+export interface PluginUploadResponse {
+  ok: true;
+  archiveName: string;
+  archiveHash: string;
+  name?: string;
+  description?: string;
+  plugins: UploadedPluginCandidate[];
 }
 
 export interface ImportRequest {

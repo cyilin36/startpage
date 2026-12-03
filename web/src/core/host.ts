@@ -39,6 +39,7 @@ import type {
   PluginActionPlacement,
   PluginActionResult,
   PluginActionSpec,
+  PluginArchiveUpload,
   PluginConfig,
   PluginEntry,
   PluginManifest,
@@ -901,6 +902,99 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
     }
   }
 
+  async uploadPluginArchive(file: File): Promise<PluginArchiveUpload> {
+    if (!this.api.uploadPluginArchive) {
+      throw new Error('当前客户端不支持上传插件压缩包');
+    }
+    const response = await this.request(() => this.api.uploadPluginArchive!(file, file.name));
+    return {
+      archiveName: response.archiveName,
+      archiveHash: response.archiveHash,
+      ...(response.name ? { name: response.name } : {}),
+      ...(response.description ? { description: response.description } : {}),
+      plugins: response.plugins,
+    };
+  }
+
+  async installUploadedPlugins(
+    upload: PluginArchiveUpload,
+    entryPaths: string[],
+  ): Promise<RepositoryInstallResult> {
+    const paths = [...new Set((entryPaths ?? []).map((item) => String(item).trim()).filter(Boolean))];
+    if (paths.length === 0) {
+      return { ok: false, installed: [], errors: ['请选择要安装的插件'] };
+    }
+    try {
+      const byPath = new Map(upload.plugins.map((item) => [item.entryPath, item]));
+      const installed: string[] = [];
+      const errors: string[] = [];
+      const entries = new Map<string, PluginEntry>();
+      const existingById = new Map(this.requireState().plugins.map((plugin) => [plugin.id, plugin]));
+      const now = new Date().toISOString();
+
+      for (const entryPath of paths) {
+        const item = byPath.get(entryPath);
+        if (!item) {
+          errors.push(`${entryPath}：不在上传压缩包解析结果中`);
+          continue;
+        }
+        try {
+          const manifest: PluginManifest | undefined = item.entry
+            ? (await this.loader.load(item.entry, { force: true })).manifest
+            : item.manifest;
+          if (!manifest) {
+            errors.push(`${entryPath}：缺少插件清单`);
+            continue;
+          }
+          if (item.id && manifest.id !== item.id) {
+            errors.push(`${entryPath}：清单 ID 为 ${manifest.id}，与压缩包声明 ${item.id} 不一致`);
+            continue;
+          }
+          if (isBaseLayerPlugin(manifest.id)) {
+            errors.push(`${entryPath}：不能覆盖基础层内置插件 ${manifest.id}`);
+            continue;
+          }
+          const existing = existingById.get(manifest.id);
+          const info = mergePluginInfo(pluginInfoFromManifest(manifest), item.info);
+          const origin: PluginOrigin = {
+            kind: 'upload',
+            source: `upload:${upload.archiveName}`,
+            path: item.entryPath,
+            installedAt: existing?.origin?.installedAt ?? now,
+            ...(existing ? { updatedAt: now } : {}),
+          };
+          entries.set(manifest.id, {
+            id: manifest.id,
+            enabled: existing?.enabled ?? true,
+            source: origin.source,
+            ...(item.entry ? { entry: item.entry } : {}),
+            ...(item.backend ? { backend: item.backend } : {}),
+            manifest,
+            ...(info ? { info } : {}),
+            origin,
+          });
+          installed.push(manifest.id);
+        } catch (error) {
+          errors.push(`${entryPath}：${errorMessage(error)}`);
+        }
+      }
+
+      if (entries.size > 0) {
+        const current = this.requireState().plugins;
+        const replaced = current.map((plugin) => entries.get(plugin.id) ?? plugin);
+        const existingIds = new Set(current.map((plugin) => plugin.id));
+        const appended = [...entries.values()].filter((entry) => !existingIds.has(entry.id));
+        const state = await this.request(() => this.api.putPlugins([...replaced, ...appended]));
+        this.applyServerState(state);
+        if (this.started) await this.syncRuntimes();
+        this.notify();
+      }
+      return { ok: errors.length === 0, installed, errors };
+    } catch (error) {
+      return { ok: false, installed: [], errors: [errorMessage(error)] };
+    }
+  }
+
   async updatePlugin(pluginId: string): Promise<PluginUpdateResult> {
     let entry: PluginEntry;
     try {
@@ -919,6 +1013,14 @@ export class StartpageHostRuntime implements StartpageHost, RuntimeEnvironment {
         id: pluginId,
         fromVersion,
         error: '内置插件随核心版本更新，不支持单独更新',
+      };
+    }
+    if (origin.kind === 'upload') {
+      return {
+        ok: false,
+        id: pluginId,
+        fromVersion,
+        error: '本地上传的插件请通过重新上传压缩包更新',
       };
     }
     try {

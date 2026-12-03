@@ -6,6 +6,7 @@
  */
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -20,10 +21,12 @@ import {
   ensureBaseLayerPlugins,
   isBaseLayerPlugin,
   isPlainObject,
+  mergePluginInfo,
   normalizeNavData,
   normalizePlugins,
   normalizeServerState,
   normalizeSettingsData,
+  pluginInfoFromManifest,
   validateConfigPackage,
   validateManifest,
   validateNavData,
@@ -42,7 +45,9 @@ import type {
   PluginInfo,
   PluginManifest,
   ServerState,
+  UploadedPluginCandidate,
 } from '@shared';
+import { MAX_ARCHIVE_BYTES, inspectPluginArchive } from './archive';
 import { AuthManager, buildClearSessionCookie, buildSessionCookie } from './auth';
 import {
   DEFAULT_HOST,
@@ -54,7 +59,9 @@ import type { AppOptions } from './config';
 import {
   HttpError,
   applySecurityHeaders,
+  extractMultipartFile,
   extractSessionToken,
+  readBinaryBody,
   readJsonBody,
   sendBytes,
   sendError,
@@ -328,6 +335,21 @@ async function applyImport(
         const message = error instanceof Error ? error.message : String(error);
         missingPlugins.push(entry.id);
         warnings.push(`插件 ${entry.id} 从仓库重新拉取失败：${message}，已保留占位`);
+        nextPlugins.push(importedEntry(entry));
+      }
+      continue;
+    }
+    if (entry.origin?.kind === 'upload') {
+      const assetName = entry.entry?.startsWith('/api/plugins/assets/')
+        ? entry.entry.slice('/api/plugins/assets/'.length)
+        : undefined;
+      const clientOk = !entry.entry || (assetName ? Boolean(await deps.store.locatePluginAsset(assetName)) : isSafeSameOriginEntry(entry.entry));
+      const backendOk = !entry.backend || Boolean((await stat(entry.backend).catch(() => undefined))?.isFile());
+      if (clientOk && backendOk) {
+        nextPlugins.push(entry);
+      } else {
+        missingPlugins.push(entry.id);
+        warnings.push(`插件 ${entry.id} 为本地上传插件且本地文件缺失，请重新上传压缩包恢复`);
         nextPlugins.push(importedEntry(entry));
       }
       continue;
@@ -659,6 +681,100 @@ async function routeRequest(
     return;
   }
 
+  if (pathname === '/api/plugins/upload') {
+    if (method !== 'POST') methodNotAllowed(['POST']);
+    const rawBody = await readBinaryBody(req, MAX_ARCHIVE_BYTES);
+    const contentType = String(req.headers['content-type'] ?? '');
+    let archiveBuffer = rawBody;
+    let filename: string | undefined;
+
+    if (contentType.toLowerCase().startsWith('multipart/form-data')) {
+      const extracted = extractMultipartFile(rawBody, contentType);
+      archiveBuffer = extracted.buffer;
+      filename = extracted.filename;
+    } else {
+      const headerName = req.headers['x-filename'];
+      const rawName = Array.isArray(headerName)
+        ? headerName[0]
+        : headerName ?? url.searchParams.get('filename') ?? undefined;
+      if (rawName) {
+        try {
+          filename = decodeURIComponent(rawName);
+        } catch {
+          filename = rawName;
+        }
+      }
+    }
+
+    const result = await inspectPluginArchive(
+      { dataDir: options.dataDir, buffer: archiveBuffer, filename },
+      async (archive) => {
+        const state = store.getState();
+        const plugins: UploadedPluginCandidate[] = [];
+        for (const plugin of archive.plugins) {
+          const asset = plugin.file
+            ? await store.savePluginAssetStream(createReadStream(plugin.file), { rejectEmpty: true })
+            : undefined;
+          const backend = plugin.backendPath
+            ? await store.saveBackendPluginTree(
+                plugin.repositoryRoot,
+                plugin.backendPath,
+                `upload:${archive.archiveHash}:${plugin.backendPath}`,
+              )
+            : undefined;
+          let backendManifest: PluginManifest | undefined;
+          if (backend) {
+            try {
+              backendManifest = await deps.backend.readManifest(backend);
+            } catch (error) {
+              throw new HttpError(
+                400,
+                `后端插件解析失败：${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+            if (plugin.id && backendManifest.id !== plugin.id) {
+              throw new HttpError(
+                400,
+                `后端插件清单 ID 为 ${backendManifest.id}，与声明的 ${plugin.id} 不一致`,
+              );
+            }
+          }
+          const resolvedId = plugin.id ?? backendManifest?.id;
+          const mergedInfo = mergePluginInfo(pluginInfoFromManifest(backendManifest), plugin.info) ?? {};
+          const installed = resolvedId
+            ? state.plugins.find((entry) => entry.id === resolvedId)
+            : undefined;
+          const installedVersion = installed
+            ? installed.manifest?.version ?? installed.info?.version
+            : undefined;
+          plugins.push({
+            ...(resolvedId ? { id: resolvedId } : {}),
+            entryPath: plugin.entryPath,
+            ...(asset ? { entry: asset.entry } : {}),
+            ...(backend ? { backend } : {}),
+            ...(backendManifest ? { manifest: backendManifest } : {}),
+            info: mergedInfo,
+            installed: Boolean(installed),
+            ...(installedVersion ? { installedVersion } : {}),
+            updateAvailable:
+              installedVersion !== undefined
+                ? compareVersions(mergedInfo.version, installedVersion) > 0
+                : false,
+          });
+        }
+        return {
+          archiveName: archive.archiveName,
+          archiveHash: archive.archiveHash,
+          ...(archive.name ? { name: archive.name } : {}),
+          ...(archive.description ? { description: archive.description } : {}),
+          plugins,
+        };
+      },
+    );
+    sendJson(res, 200, { ok: true, ...result });
+    return;
+  }
+
   if (pathname === '/api/plugins/repository/preview') {
     if (method !== 'POST') methodNotAllowed(['POST']);
     const body = await readJsonBody(req);
@@ -738,6 +854,7 @@ async function routeRequest(
       draft.settings = settings;
       draft.plugins = applyPluginOrder(plugins, settings.pluginOrder);
     });
+    await deps.backend.sync();
     sendJson(res, 200, state);
     return;
   }

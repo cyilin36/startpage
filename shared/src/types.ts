@@ -362,7 +362,7 @@ export interface PluginManifest {
 export type PluginSource = 'builtin' | string;
 
 /** 插件安装方式。 */
-export type PluginOriginKind = 'builtin' | 'url' | 'git';
+export type PluginOriginKind = 'builtin' | 'url' | 'git' | 'upload';
 
 /**
  * 插件展示信息。来源优先级：仓库索引 > 插件信息文件 `plugin.json` > 插件清单。
@@ -793,6 +793,28 @@ export interface RepositoryPreview {
   token: string;
   repository: RepositoryMeta;
   plugins: RepositoryCandidate[];
+}
+
+/** 压缩包上传解析出的候选插件。 */
+export interface UploadedPluginCandidate {
+  id?: string;
+  entryPath: string;
+  entry?: string;
+  backend?: string;
+  manifest?: PluginManifest;
+  info: PluginInfo;
+  installed: boolean;
+  installedVersion?: string;
+  updateAvailable: boolean;
+}
+
+/** 压缩包上传预览结果。 */
+export interface PluginArchiveUpload {
+  archiveName: string;
+  archiveHash: string;
+  name?: string;
+  description?: string;
+  plugins: UploadedPluginCandidate[];
 }
 
 /** 从仓库安装的结果：成功与失败逐项报告。 */

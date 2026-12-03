@@ -15,6 +15,7 @@ import type {
   PluginActionInvocation,
   PluginActionResult,
   PluginActionSpec,
+  PluginArchiveUpload,
   PluginConfig,
   PluginUpdateResult,
   RepositoryPreview,
@@ -50,6 +51,13 @@ export interface StartpageHost {
   /** 安装预览结果中选中的插件（entryPaths 为仓库内入口相对路径）。 */
   installRepository(
     preview: RepositoryPreview,
+    entryPaths: string[],
+  ): Promise<RepositoryInstallResult>;
+  /** 上传插件压缩包并由服务端解析候选插件。 */
+  uploadPluginArchive?(file: File): Promise<PluginArchiveUpload>;
+  /** 安装已上传压缩包中选中的插件。 */
+  installUploadedPlugins?(
+    upload: PluginArchiveUpload,
     entryPaths: string[],
   ): Promise<RepositoryInstallResult>;
   /** 按安装来源记录重新拉取并更新单个插件。 */

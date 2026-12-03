@@ -316,7 +316,7 @@ function parseGitHashRef(hash: string): string | undefined {
 }
 
 /** 目标路径是否位于根目录内（含根目录本身），按路径分隔符判断边界。 */
-function isWithinDirectory(root: string, target: string): boolean {
+export function isWithinDirectory(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   if (!relative) return true;
   if (path.isAbsolute(relative)) return false;
@@ -425,7 +425,7 @@ export class RepositoryManager {
       const repoDir = path.join(workDir, 'repo');
       const commit = await this.cloneRepository(repoUrl, pinnedCommit ?? ref, repoDir);
       if (pinnedCommit && pinnedCommit !== commit) throw new HttpError(409, '拉取的提交与预览不一致，请重新预览');
-      const { index, plugins } = await this.readRepositoryFiles(repoDir);
+      const { index, plugins } = await readRepositoryFiles(repoDir);
       const repository: RepositoryMeta = { url: repoUrl, ...(ref ? { ref } : {}), commit };
       if (index.name) repository.name = index.name;
       if (index.description) repository.description = index.description;
@@ -452,158 +452,159 @@ export class RepositoryManager {
     if (!COMMIT_PATTERN.test(commit)) throw new HttpError(502, '拉取仓库失败：无法解析提交');
     return commit;
   }
+}
 
-  private async readRepositoryFiles(
-    repoDir: string,
-  ): Promise<{ index: RepositoryIndex; plugins: RepositoryPluginFile[] }> {
-    let rootReal: string;
-    try {
-      rootReal = await realpath(repoDir);
-    } catch {
-      throw new HttpError(502, '拉取仓库失败：仓库目录不可用');
-    }
+/** 读取仓库根目录索引并解析所有可安装插件入口。 */
+export async function readRepositoryFiles(
+  repoDir: string,
+): Promise<{ index: RepositoryIndex; plugins: RepositoryPluginFile[] }> {
+  let rootReal: string;
+  try {
+    rootReal = await realpath(repoDir);
+  } catch {
+    throw new HttpError(502, '拉取仓库失败：仓库目录不可用');
+  }
 
-    const indexPath = await this.resolveRepoPath(rootReal, REPOSITORY_INDEX_FILE);
-    if (!indexPath) throw new HttpError(400, '仓库根目录缺少 startpage-plugins.json');
-    const indexStat = await stat(indexPath).catch(() => undefined);
-    if (!indexStat?.isFile()) {
-      throw new HttpError(400, '仓库根目录缺少 startpage-plugins.json');
-    }
+  const indexPath = await resolveRepoPath(rootReal, REPOSITORY_INDEX_FILE);
+  if (!indexPath) throw new HttpError(400, '仓库根目录缺少 startpage-plugins.json');
+  const indexStat = await stat(indexPath).catch(() => undefined);
+  if (!indexStat?.isFile()) {
+    throw new HttpError(400, '仓库根目录缺少 startpage-plugins.json');
+  }
 
-    let indexText: string;
-    try {
-      indexText = await readFile(indexPath, 'utf8');
-    } catch {
-      throw new HttpError(400, '无法读取仓库索引文件');
-    }
-    let rawIndex: unknown;
-    try {
-      rawIndex = JSON.parse(indexText);
-    } catch {
-      throw new HttpError(400, '仓库索引不是合法的 JSON');
-    }
-    const validation = validateRepositoryIndex(rawIndex);
-    if (!validation.ok) {
-      throw new HttpError(400, '仓库索引校验失败', { details: validation.errors });
-    }
-    const index = validation.value;
+  let indexText: string;
+  try {
+    indexText = await readFile(indexPath, 'utf8');
+  } catch {
+    throw new HttpError(400, '无法读取仓库索引文件');
+  }
+  let rawIndex: unknown;
+  try {
+    rawIndex = JSON.parse(indexText);
+  } catch {
+    throw new HttpError(400, '仓库索引不是合法的 JSON');
+  }
+  const validation = validateRepositoryIndex(rawIndex);
+  if (!validation.ok) {
+    throw new HttpError(400, '仓库索引校验失败', { details: validation.errors });
+  }
+  const index = validation.value;
 
-    const plugins: RepositoryPluginFile[] = [];
-    for (const item of index.plugins) {
-      if (item.dir) {
-        const dirAbs = await this.resolveRepoPath(rootReal, item.dir);
-        if (!dirAbs || !(await stat(dirAbs).catch(() => undefined))?.isDirectory()) {
-          throw new HttpError(400, `仓库索引中的插件目录不存在：${item.dir}`);
-        }
-        let entryFile: string | undefined;
-        for (const name of ['client.js', 'client.mjs', 'index.js', 'index.mjs']) {
-          const candidate = await this.resolveRepoPath(rootReal, `${item.dir}/${name}`);
-          if (candidate && (await stat(candidate).catch(() => undefined))?.isFile()) {
-            entryFile = candidate;
-            break;
-          }
-        }
-        let backendPath: string | undefined;
-        let backendFile: string | undefined;
-        for (const name of ['server.mjs', 'server.js']) {
-          const rel = `${item.dir}/${name}`;
-          const candidate = await this.resolveRepoPath(rootReal, rel);
-          if (candidate && (await stat(candidate).catch(() => undefined))?.isFile()) {
-            backendPath = rel;
-            backendFile = candidate;
-            break;
-          }
-        }
-        if (!entryFile && !backendFile) {
-          throw new HttpError(400, `仓库插件目录 ${item.dir} 缺少入口文件（client.js/index.js 或 server.mjs）`);
-        }
-        plugins.push({
-          id: item.id,
-          entryPath: item.dir,
-          ...(backendPath ? { backendPath } : {}),
-          ...(entryFile ? { file: entryFile } : {}),
-          ...(backendFile ? { backendFile } : {}),
-          repositoryRoot: rootReal,
-          info: await this.readPluginInfo(rootReal, item),
-        });
-        continue;
+  const plugins: RepositoryPluginFile[] = [];
+  for (const item of index.plugins) {
+    if (item.dir) {
+      const dirAbs = await resolveRepoPath(rootReal, item.dir);
+      if (!dirAbs || !(await stat(dirAbs).catch(() => undefined))?.isDirectory()) {
+        throw new HttpError(400, `仓库索引中的插件目录不存在：${item.dir}`);
       }
-      const entryPath = item.entry ?? item.backend!;
-      const entryFile = item.entry ? await this.resolveRepoPath(rootReal, item.entry) : undefined;
-      const backendFile = item.backend ? await this.resolveRepoPath(rootReal, item.backend) : undefined;
-      if (item.entry && (!entryFile || !(await stat(entryFile).catch(() => undefined))?.isFile())) throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
-      if (item.backend && (!backendFile || !(await stat(backendFile).catch(() => undefined))?.isFile())) throw new HttpError(400, `仓库索引中的服务端入口文件不存在：${item.backend}`);
+      let entryFile: string | undefined;
+      for (const name of ['client.js', 'client.mjs', 'index.js', 'index.mjs']) {
+        const candidate = await resolveRepoPath(rootReal, `${item.dir}/${name}`);
+        if (candidate && (await stat(candidate).catch(() => undefined))?.isFile()) {
+          entryFile = candidate;
+          break;
+        }
+      }
+      let backendPath: string | undefined;
+      let backendFile: string | undefined;
+      for (const name of ['server.mjs', 'server.js']) {
+        const rel = `${item.dir}/${name}`;
+        const candidate = await resolveRepoPath(rootReal, rel);
+        if (candidate && (await stat(candidate).catch(() => undefined))?.isFile()) {
+          backendPath = rel;
+          backendFile = candidate;
+          break;
+        }
+      }
+      if (!entryFile && !backendFile) {
+        throw new HttpError(400, `仓库插件目录 ${item.dir} 缺少入口文件（client.js/index.js 或 server.mjs）`);
+      }
       plugins.push({
         id: item.id,
-        entryPath,
-        ...(item.backend ? { backendPath: item.backend } : {}),
+        entryPath: item.dir,
+        ...(backendPath ? { backendPath } : {}),
         ...(entryFile ? { file: entryFile } : {}),
         ...(backendFile ? { backendFile } : {}),
         repositoryRoot: rootReal,
-        info: await this.readPluginInfo(rootReal, item),
+        info: await readPluginInfo(rootReal, item),
       });
+      continue;
     }
-
-    return { index, plugins };
+    const entryPath = item.entry ?? item.backend!;
+    const entryFile = item.entry ? await resolveRepoPath(rootReal, item.entry) : undefined;
+    const backendFile = item.backend ? await resolveRepoPath(rootReal, item.backend) : undefined;
+    if (item.entry && (!entryFile || !(await stat(entryFile).catch(() => undefined))?.isFile())) throw new HttpError(400, `仓库索引中的入口文件不存在：${item.entry}`);
+    if (item.backend && (!backendFile || !(await stat(backendFile).catch(() => undefined))?.isFile())) throw new HttpError(400, `仓库索引中的服务端入口文件不存在：${item.backend}`);
+    plugins.push({
+      id: item.id,
+      entryPath,
+      ...(item.backend ? { backendPath: item.backend } : {}),
+      ...(entryFile ? { file: entryFile } : {}),
+      ...(backendFile ? { backendFile } : {}),
+      repositoryRoot: rootReal,
+      info: await readPluginInfo(rootReal, item),
+    });
   }
 
-  /**
-   * 解析仓库内相对路径并校验其真实路径未逃逸出仓库。
-   * 文件不存在（含悬空符号链接）返回 undefined；指向仓库外抛 400。
-   */
-  private async resolveRepoPath(
-    rootReal: string,
-    relativePath: string,
-  ): Promise<string | undefined> {
-    const candidate = path.resolve(rootReal, relativePath);
-    if (!isWithinDirectory(rootReal, candidate)) {
-      throw new HttpError(400, `仓库中的路径不安全：${relativePath}`);
-    }
+  return { index, plugins };
+}
 
-    let resolved: string;
-    try {
-      resolved = await realpath(candidate);
-    } catch {
-      return undefined;
-    }
-    if (!isWithinDirectory(rootReal, resolved)) {
-      throw new HttpError(400, `仓库中的路径不安全：${relativePath} 指向仓库之外的符号链接`);
-    }
-    return resolved;
+/**
+ * 解析仓库内相对路径并校验其真实路径未逃逸出仓库。
+ * 文件不存在（含悬空符号链接）返回 undefined；指向仓库外抛 400。
+ */
+export async function resolveRepoPath(
+  rootReal: string,
+  relativePath: string,
+): Promise<string | undefined> {
+  const candidate = path.resolve(rootReal, relativePath);
+  if (!isWithinDirectory(rootReal, candidate)) {
+    throw new HttpError(400, `仓库中的路径不安全：${relativePath}`);
   }
 
-  /** 合并展示信息：索引项优先于入口同目录的 `plugin.json`，空值不覆盖。 */
-  private async readPluginInfo(
-    rootReal: string,
-    item: RepositoryIndexItem,
-  ): Promise<PluginInfo> {
-    const infoPath = item.info ?? (item.dir ? `${item.dir}/plugin.json` : defaultInfoPath(item.entry ?? item.backend!));
-    const sidecar = await this.readInfoFile(rootReal, infoPath, item.id);
-    return mergePluginInfo(sidecar, indexItemInfo(item)) ?? {};
+  let resolved: string;
+  try {
+    resolved = await realpath(candidate);
+  } catch {
+    return undefined;
   }
-
-  private async readInfoFile(
-    rootReal: string,
-    relativePath: string,
-    pluginId: string,
-  ): Promise<PluginInfo | undefined> {
-    const infoFile = await this.resolveRepoPath(rootReal, relativePath);
-    if (!infoFile) return undefined;
-    const infoStat = await stat(infoFile).catch(() => undefined);
-    if (!infoStat?.isFile()) return undefined;
-
-    let text: string;
-    try {
-      text = await readFile(infoFile, 'utf8');
-    } catch {
-      return undefined;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw new HttpError(400, `插件信息文件不是合法的 JSON：${relativePath}`);
-    }
-    return normalizePluginInfo(parsed, pluginId);
+  if (!isWithinDirectory(rootReal, resolved)) {
+    throw new HttpError(400, `仓库中的路径不安全：${relativePath} 指向仓库之外的符号链接`);
   }
+  return resolved;
+}
+
+/** 合并展示信息：索引项优先于入口同目录的 `plugin.json`，空值不覆盖。 */
+async function readPluginInfo(
+  rootReal: string,
+  item: RepositoryIndexItem,
+): Promise<PluginInfo> {
+  const infoPath = item.info ?? (item.dir ? `${item.dir}/plugin.json` : defaultInfoPath(item.entry ?? item.backend!));
+  const sidecar = await readInfoFile(rootReal, infoPath, item.id);
+  return mergePluginInfo(sidecar, indexItemInfo(item)) ?? {};
+}
+
+export async function readInfoFile(
+  rootReal: string,
+  relativePath: string,
+  pluginId?: string,
+): Promise<PluginInfo | undefined> {
+  const infoFile = await resolveRepoPath(rootReal, relativePath);
+  if (!infoFile) return undefined;
+  const infoStat = await stat(infoFile).catch(() => undefined);
+  if (!infoStat?.isFile()) return undefined;
+
+  let text: string;
+  try {
+    text = await readFile(infoFile, 'utf8');
+  } catch {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, `插件信息文件不是合法的 JSON：${relativePath}`);
+  }
+  return normalizePluginInfo(parsed, pluginId);
 }

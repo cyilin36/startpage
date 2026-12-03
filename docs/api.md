@@ -40,6 +40,7 @@
 | POST | `/api/plugins/:id/backend-reload` | 重启后端实例；仓库代码更新用插件「更新」操作 |
 | 任意注册方法 | `/api/plugins/:id/backend/*` | 后端插件注册的鉴权路由，直接交给 Node 请求处理函数 |
 | POST | `/api/plugins/mirror` | `{ source }` 抓取远程插件并镜像到本机，返回 `{ entry, hash, bytes }` |
+| POST | `/api/plugins/upload` | 上传 `.zip`/`.tar.gz`/`.tgz`/`.tar` 插件压缩包（原始二进制 + `X-Filename` 或 `multipart/form-data`），解压解析并返回候选插件 |
 | POST | `/api/plugins/repository/preview` | `{ source }` 临时拉取 git 仓库，返回 `{ ok, token, repository, plugins }` 后不保留副本 |
 | POST | `/api/plugins/repository/install` | `{ token, plugins }` 安装预览中选中的插件，返回 `{ ok, plugins }` |
 | GET | `/api/plugins/assets/:file` | 返回已镜像的插件 JS |
@@ -79,7 +80,7 @@
 
 - `manifest`：安装时的清单快照。
 - `info`：合并后的展示信息 `PluginInfo`（仓库索引 > 信息文件 > 清单）。
-- `origin`：安装来源记录 `{ kind, source, repo?, ref?, path?, commit?, installedAt?, updatedAt? }`，`kind` 为 `builtin`、`url` 或 `git`。
+- `origin`：安装来源记录 `{ kind, source, repo?, ref?, path?, commit?, installedAt?, updatedAt? }`，`kind` 为 `builtin`、`url`、`git` 或 `upload`。
 
 字段含义与更新规则见 [插件仓库](./plugin-repository.md)。
 
