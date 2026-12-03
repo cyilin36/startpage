@@ -14,6 +14,7 @@ import {
   formatTime,
   isBaseIdentifier,
   messageOf,
+  setAttrs,
   setBusy,
 } from '../dom';
 import { createInstallNotice, prerequisiteDetails, refreshPrerequisiteStates } from '../prerequisites';
@@ -62,6 +63,31 @@ export function reorderIds(
 
 function sameOrder(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function uploadIcon(): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  setAttrs(svg, {
+    viewBox: '0 0 24 24',
+    width: 16,
+    height: 16,
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 1.8,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  const tray = document.createElementNS(NS, 'path');
+  tray.setAttribute('d', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4');
+  const arrow = document.createElementNS(NS, 'polyline');
+  arrow.setAttribute('points', '17 8 12 3 7 8');
+  const stem = document.createElementNS(NS, 'line');
+  setAttrs(stem, { x1: 12, y1: 3, x2: 12, y2: 15 });
+  svg.append(tray, arrow, stem);
+  return svg;
 }
 
 export function createPluginsPanel(ctx: UiContext): Panel {
@@ -127,7 +153,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   installSubmit.type = 'submit';
   installForm.append(installInput, installSubmit);
 
-  // 压缩包上传：支持选择文件或拖放 .zip / .tar.gz / .tgz / .tar。
+  // 压缩包上传：支持点击卡片或拖放 .zip / .tar.gz / .tgz / .tar。
   const uploadRow = el('div', 'sp-upload-row');
   uploadRow.dataset.role = 'upload-archive-dropzone';
   const uploadInput = el('input');
@@ -136,15 +162,25 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   uploadInput.accept = '.zip,.tar.gz,.tgz,.tar,application/zip,application/gzip,application/x-tar';
   uploadInput.dataset.role = 'upload-archive-input';
   uploadInput.setAttribute('aria-label', '选择插件压缩包');
-  const uploadButton = el('button', 'sp-btn', '上传插件压缩包');
+
+  const uploadMain = el('div', 'sp-upload-main');
+  const uploadIconBox = el('span', 'sp-upload-icon');
+  uploadIconBox.appendChild(uploadIcon());
+  const uploadText = el('div', 'sp-upload-text');
+  uploadText.append(
+    el('span', 'sp-upload-title', '上传插件压缩包'),
+    el(
+      'p',
+      'sp-upload-hint',
+      '支持 .zip / .tar.gz / .tgz / .tar，拖放到此处即可安装（单插件或仓库包，同 ID 自动覆盖）',
+    ),
+  );
+  uploadMain.append(uploadIconBox, uploadText);
+
+  const uploadButton = el('button', 'sp-btn sp-btn-sm', '选择文件');
   uploadButton.type = 'button';
   uploadButton.dataset.action = 'upload-archive';
-  const uploadHint = el(
-    'p',
-    'sp-upload-hint',
-    '支持 .zip / .tar.gz / .tgz / .tar（单插件目录或含 startpage-plugins.json 的仓库包，支持拖放；重复上传同 ID 插件将覆盖更新）',
-  );
-  uploadRow.append(uploadInput, uploadButton, uploadHint);
+  uploadRow.append(uploadInput, uploadMain, uploadButton);
 
   // 仓库预览：拉取成功后展示插件清单，由用户勾选安装。
   const repoPreview = el('div', 'sp-repo-preview');
@@ -364,6 +400,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     clearRepositoryPreview();
     setBusy(installSubmit, false);
     setBusy(uploadButton, false);
+    uploadRow.classList.remove('sp-upload-row-busy');
     return ++installGeneration;
   }
 
@@ -646,6 +683,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     }
     const generation = beginInstallAction();
     setBusy(uploadButton, true, '解析中…');
+    uploadRow.classList.add('sp-upload-row-busy');
     setStatus(`正在上传并解析 ${file.name}…`, 'info');
     try {
       const upload = await host.uploadPluginArchive(file);
@@ -676,13 +714,19 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     } finally {
       if (generation === installGeneration) {
         setBusy(uploadButton, false);
+        uploadRow.classList.remove('sp-upload-row-busy');
         uploadInput.value = '';
       }
     }
   }
 
-  uploadButton.addEventListener('click', () => {
+  uploadButton.addEventListener('click', (event) => {
+    event.stopPropagation();
     uploadInput.click();
+  });
+
+  uploadRow.addEventListener('click', () => {
+    if (!uploadButton.disabled) uploadInput.click();
   });
 
   uploadInput.addEventListener('change', () => {

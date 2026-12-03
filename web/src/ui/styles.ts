@@ -1521,25 +1521,72 @@ ${COLOR_PICKER_STYLES}
 .sp-upload-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   margin-top: 10px;
   padding: 10px 12px;
   border: 1px dashed var(--sp-border);
-  border-radius: var(--sp-radius);
-  background: var(--sp-surface-2);
-  transition: border-color 140ms ease, background 140ms ease;
+  border-radius: var(--sp-radius-sm);
+  background: var(--sp-surface);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.sp-upload-row:hover {
+  border-color: color-mix(in srgb, var(--sp-primary) 55%, var(--sp-border));
+  background: color-mix(in srgb, var(--sp-primary) 3%, var(--sp-surface));
 }
 
 .sp-upload-row-dragover {
   border-color: var(--sp-primary);
-  background: color-mix(in srgb, var(--sp-primary) 8%, var(--sp-surface-2));
+  background: color-mix(in srgb, var(--sp-primary) 7%, var(--sp-surface));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sp-primary) 14%, transparent);
+}
+
+.sp-upload-row-busy {
+  cursor: progress;
+}
+
+.sp-upload-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.sp-upload-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--sp-radius-sm);
+  background: color-mix(in srgb, var(--sp-primary) 10%, transparent);
+  color: var(--sp-primary);
+}
+
+.sp-upload-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sp-upload-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sp-text);
+  line-height: 1.35;
 }
 
 .sp-upload-hint {
   margin: 0;
   color: var(--sp-text-muted);
   font-size: 12px;
+  line-height: 1.4;
 }
 
 /* ── 冲突页 ─────────────────────────────────────────────────────────── */
