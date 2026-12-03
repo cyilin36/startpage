@@ -193,7 +193,56 @@ function toRepositoryCloneError(error: unknown, destDir: string): HttpError {
   return new HttpError(502, `拉取仓库失败：${describeGitFailure(error, destDir)}`);
 }
 
-/** 解析 git 地址：仅支持 http(s)，可选 `#引用`，返回规范化地址。 */
+/**
+ * 从 GitHub / Gitee / GitLab / Gitea 等网页分支链接提取仓库路径与引用：
+ * - GitLab: `/<group>/<repo>/-/tree/<ref>`（支持多级子组）
+ * - GitHub / Gitee: `/<owner>/<repo>/tree/<ref>`
+ * - Gitea / Forgejo / Codeberg: `/<owner>/<repo>/src/(branch|tag|commit)/<ref>`
+ */
+function extractWebBranchRef(pathname: string): { repoPath: string; pathRef?: string } {
+  const segments = pathname.slice(1).split('/');
+
+  const gitlabMarker = segments.findIndex(
+    (segment, index) =>
+      index >= 2 &&
+      segment === '-' &&
+      segments[index + 1] === 'tree' &&
+      index + 2 < segments.length,
+  );
+  if (gitlabMarker >= 2 && segments.slice(0, gitlabMarker).every(Boolean)) {
+    return {
+      repoPath: `/${segments.slice(0, gitlabMarker).join('/')}`,
+      pathRef: segments.slice(gitlabMarker + 2).join('/'),
+    };
+  }
+
+  if (segments.length >= 4 && segments[0] && segments[1] && segments[2] === 'tree') {
+    return {
+      repoPath: `/${segments.slice(0, 2).join('/')}`,
+      pathRef: segments.slice(3).join('/'),
+    };
+  }
+
+  if (
+    segments.length >= 5 &&
+    segments[0] &&
+    segments[1] &&
+    segments[2] === 'src' &&
+    (segments[3] === 'branch' || segments[3] === 'tag' || segments[3] === 'commit')
+  ) {
+    return {
+      repoPath: `/${segments.slice(0, 2).join('/')}`,
+      pathRef: segments.slice(4).join('/'),
+    };
+  }
+
+  return { repoPath: pathname };
+}
+
+/**
+ * 解析 git 地址：仅支持 http(s)，支持 `#引用` 与网页分支链接
+ * （`/tree/<引用>`、`/-/tree/<引用>`、`/src/(branch|tag|commit)/<引用>`），返回规范化地址。
+ */
 export function parseGitSource(source: string): { repoUrl: string; ref?: string } {
   const trimmed = typeof source === 'string' ? source.trim() : '';
   if (!trimmed) throw new HttpError(400, '仓库地址不能为空');
@@ -217,27 +266,31 @@ export function parseGitSource(source: string): { repoUrl: string; ref?: string 
     throw new HttpError(400, '仓库地址不能包含查询参数');
   }
 
-  let pathname = url.pathname;
-  if (!pathname || pathname === '/') {
-    throw new HttpError(400, '仓库地址必须包含仓库路径');
-  }
-  pathname = pathname.replace(/\/+$/, '');
-  pathname = pathname.replace(/\.git$/i, '');
-  pathname = pathname.replace(/\/+$/, '');
+  const pathname = url.pathname.replace(/\/+$/, '');
   if (!pathname || pathname === '/') {
     throw new HttpError(400, '仓库地址必须包含仓库路径');
   }
 
-  const ref = parseGitRef(url.hash);
-  const repoUrl = `${url.protocol}//${url.host}${pathname}`;
+  const { repoPath: rawRepoPath, pathRef: rawPathRef } = extractWebBranchRef(pathname);
+  let repoPath = rawRepoPath.replace(/\/+$/, '');
+  repoPath = repoPath.replace(/\.git$/i, '');
+  repoPath = repoPath.replace(/\/+$/, '');
+  if (!repoPath || repoPath === '/') {
+    throw new HttpError(400, '仓库地址必须包含仓库路径');
+  }
+
+  const hashRef = parseGitHashRef(url.hash);
+  const pathRef = rawPathRef !== undefined ? parseGitRefValue(rawPathRef) : undefined;
+  if (pathRef && hashRef) {
+    throw new HttpError(400, '仓库地址同时包含分支路径与 #引用，请仅保留一种');
+  }
+
+  const ref = pathRef ?? hashRef;
+  const repoUrl = `${url.protocol}//${url.host}${repoPath}`;
   return ref ? { repoUrl, ref } : { repoUrl };
 }
 
-function parseGitRef(hash: string): string | undefined {
-  if (!hash) return undefined;
-  const encoded = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (!encoded) return undefined;
-
+function parseGitRefValue(encoded: string): string {
   let decoded: string;
   try {
     decoded = decodeURIComponent(encoded);
@@ -245,10 +298,21 @@ function parseGitRef(hash: string): string | undefined {
     throw new HttpError(400, '仓库引用格式不正确');
   }
   if (!decoded) throw new HttpError(400, '仓库引用不能为空');
-  if (!REF_PATTERN.test(decoded) || decoded.split('/').includes('..')) {
+  if (
+    !REF_PATTERN.test(decoded) ||
+    decoded.includes('..') ||
+    decoded.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
     throw new HttpError(400, '仓库引用不合法，仅支持分支、标签或提交');
   }
   return decoded;
+}
+
+function parseGitHashRef(hash: string): string | undefined {
+  if (!hash) return undefined;
+  const encoded = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!encoded) return undefined;
+  return parseGitRefValue(encoded);
 }
 
 /** 目标路径是否位于根目录内（含根目录本身），按路径分隔符判断边界。 */

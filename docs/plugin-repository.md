@@ -106,10 +106,11 @@
 - 以 `/` 开头的同源路径，或以 `.js`、`.mjs` 结尾的 `http(s)` 地址：作为单文件插件安装；远程地址由服务端抓取并镜像。
 - 其他 `http(s)` 地址：作为 git 仓库拉取，列出仓库内插件供勾选安装。
 
-仓库地址可用末尾的 `#引用` 指定分支、标签或提交：
+仓库地址可用末尾的 `#引用` 指定分支、标签或提交，也支持直接粘贴 GitHub / Gitee（`/tree/<引用>`）、GitLab（`/-/tree/<引用>`）和 Gitea / Forgejo / Codeberg（`/src/branch/<引用>`、`/src/tag/<引用>`、`/src/commit/<引用>`）网页分支链接：
 
 ```
 https://github.com/user/startpage-plugins#v1.2.0
+https://github.com/user/startpage-plugins/tree/feat/monitor-expiry
 ```
 
 - 仅支持 `http(s)` 地址，不得包含用户名、密码或查询参数。

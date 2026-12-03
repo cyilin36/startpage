@@ -111,7 +111,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-section-desc',
-      '输入插件脚本地址或 git 仓库地址。仓库根目录需提供 startpage-plugins.json，拉取后可勾选安装；单文件插件地址以 .js 或 .mjs 结尾。',
+      '输入插件脚本地址或 git 仓库地址（支持直接粘贴 GitHub/GitLab 分支页面链接或末尾 #引用）。仓库根目录需提供 startpage-plugins.json，拉取后可勾选安装；单文件插件地址以 .js 或 .mjs 结尾。',
     ),
   );
   const installForm = el('form', 'sp-inline');
@@ -120,7 +120,7 @@ export function createPluginsPanel(ctx: UiContext): Panel {
   installInput.type = 'text';
   installInput.inputMode = 'url';
   installInput.autocomplete = 'off';
-  installInput.placeholder = 'https://github.com/user/startpage-plugins 或 https://example.com/plugin.js';
+  installInput.placeholder = 'https://github.com/user/startpage-plugins（支持 /tree/分支 或 #分支）或 .js 地址';
   installInput.dataset.role = 'install-url';
   installInput.setAttribute('aria-label', '插件地址');
   const installSubmit = el('button', 'sp-btn sp-btn-primary', '安装');
