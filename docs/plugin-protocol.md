@@ -254,7 +254,7 @@ settings: {
   - `plugins-row`（`manifest.actions` 默认）：系统层「插件管理」该插件行内操作区；
   - `settings-header`：系统层「插件设置」该插件分栏顶部开关旁；
   - `settings-footer`（`settings.actions` / `sections[*].actions` 默认）：系统层「插件设置」分组末尾或表单底部操作栏；
-  - `toolbar`：主页右上角系统层快捷工具栏（由系统层统一从右向左排布，与设置入口共享 `--sp-system-fab-width` 避让宽度）。
+  - `toolbar`：主页右上角系统层快捷工具栏（由系统层统一从右向左排布；`--sp-system-fab-width` 仅为系统层公开的可选只读横向避让宽度，供需要紧邻右上角系统工具栏排布的元素防遮挡，不约束任何插件按钮的尺寸或自由放置）。
 - **执行调度优先级**：
   1. 若前端运行时通过 `ctx.actions.register` 注册了同 `id` 的 `onClick` 回调，优先就地执行；
   2. 若动作声明了 `openUrl`（`http(s):`）或 `openSettings`，直接打开目标页面或设置面板；
