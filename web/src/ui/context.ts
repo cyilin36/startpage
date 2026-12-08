@@ -23,6 +23,8 @@ export interface UiContext {
   refresh(): void;
   /** 请求关闭设置面板。 */
   close(): void;
+  /** 将设置弹窗内容区滚动位置重置回顶部。 */
+  resetScroll?(): void;
 }
 
 export interface Panel {

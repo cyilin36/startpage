@@ -86,12 +86,19 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
   let lastFocus: HTMLElement | null = null;
   let previousOverflow: string | null = null;
 
+  function resetContentScroll(): void {
+    if (!content) return;
+    content.scrollTop = 0;
+    content.scrollLeft = 0;
+  }
+
   const ctx: UiContext = {
     host,
     confirm: (options) => (isOpen && !destroyed && confirm ? confirm.ask(options) : Promise.resolve(false)),
     toast: (message, tone) => toasts.show(message, tone),
     refresh: () => refreshActive(),
     close: () => closeModal(),
+    resetScroll: () => resetContentScroll(),
   };
 
   function getPanel(id: SettingsPanelId): Panel {
@@ -106,8 +113,13 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     return panel;
   }
 
-  function selectPanel(id: SettingsPanelId, options?: OpenSettingsOptions): void {
-    if (id !== activePanelId) {
+  function selectPanel(
+    id: SettingsPanelId,
+    options?: OpenSettingsOptions,
+    { resetScroll = false }: { resetScroll?: boolean } = {},
+  ): void {
+    const panelChanged = id !== activePanelId;
+    if (panelChanged) {
       confirm?.cancel();
       panels.get(activePanelId)?.deactivate?.();
     }
@@ -122,10 +134,16 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     if (content) {
       content.setAttribute('aria-labelledby', tabIds.get(id) ?? '');
       content.replaceChildren(panel.element);
+      if (panelChanged || resetScroll) {
+        resetContentScroll();
+      }
     }
     const state = host.getState();
     panel.refresh(state);
     panel.activate?.(state, options);
+    if (panelChanged || resetScroll) {
+      resetContentScroll();
+    }
   }
 
   function refreshActive(): void {
@@ -268,6 +286,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     if (!overlay || !dialog) return;
     const requested =
       panel && PANEL_DEFS.some((definition) => definition.id === panel) ? panel : null;
+    const wasOpen = isOpen;
     if (!isOpen) {
       lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       previousOverflow = document.documentElement.style.overflow;
@@ -277,7 +296,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
       fab.setAttribute('aria-expanded', 'true');
       isOpen = true;
     }
-    selectPanel(requested ?? activePanelId, options);
+    selectPanel(requested ?? activePanelId, options, { resetScroll: !wasOpen });
     if (!confirm?.isOpen) tabButtons.get(activePanelId)?.focus();
   }
 

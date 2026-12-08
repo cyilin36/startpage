@@ -126,6 +126,8 @@ export function createConfirmController(): ConfirmController {
       actions.append(cancelButton, confirmButton);
       dialog.append(title, message, actions);
       layer.hidden = false;
+      dialog.scrollTop = 0;
+      dialog.scrollLeft = 0;
       confirmButton.focus();
 
       return new Promise<boolean>((resolve) => {

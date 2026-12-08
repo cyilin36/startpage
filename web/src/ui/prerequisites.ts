@@ -87,6 +87,8 @@ export function createInstallNotice() {
       if (!groups.childElementCount) return;
       body.replaceChildren(groups);
       element.hidden = false;
+      body.scrollTop = 0;
+      body.scrollLeft = 0;
     },
   };
 }

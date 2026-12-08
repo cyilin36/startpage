@@ -577,7 +577,20 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
   element.append(head, layout);
 
   let selectedId: string | null = null;
+  let renderedPluginId: string | null = null;
   let renderRevision = 0;
+
+  function resetPanelScroll(): void {
+    if (ctx.resetScroll) {
+      ctx.resetScroll();
+      return;
+    }
+    const scroller = element.closest<HTMLElement>('.sp-content');
+    if (scroller) {
+      scroller.scrollTop = 0;
+      scroller.scrollLeft = 0;
+    }
+  }
 
   function ensureSelection(entries: readonly PluginSettingsEntryView[]): PluginSettingsEntryView | null {
     if (entries.length === 0) return null;
@@ -1050,14 +1063,22 @@ export function createPluginSettingsPanel(ctx: UiContext): Panel {
     nav.replaceChildren();
     main.replaceChildren();
     if (entries.length === 0) {
+      selectedId = null;
+      const changed = renderedPluginId !== null;
+      renderedPluginId = null;
       const empty = el('div', 'sp-empty', '当前没有插件设置项。');
       empty.dataset.role = 'plugin-settings-empty';
       main.appendChild(empty);
+      if (changed) resetPanelScroll();
       return;
     }
     const selected = ensureSelection(entries);
+    const nextPluginId = selected?.pluginId ?? null;
+    const changed = nextPluginId !== renderedPluginId;
+    renderedPluginId = nextPluginId;
     renderNav(entries);
     if (selected) renderForm(selected);
+    if (changed) resetPanelScroll();
   }
 
   function refresh(state: HostState): void {
