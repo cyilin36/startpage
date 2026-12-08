@@ -26,6 +26,7 @@ import type {
 } from '@shared';
 import { faviconRef, retainedHashes, SettingsAssets } from './wallpaper-assets';
 import { HttpError } from './http';
+import { parseGitSource } from './repository';
 import type { AuthFile } from './types';
 import { normalizeBackgroundConfig } from '../../plugins/builtin-background/src/model';
 import {
@@ -39,6 +40,25 @@ import {
 const ICON_HASH_PATTERN = /^[a-f0-9]{64}$/;
 const PLUGIN_ASSET_FILE_PATTERN = /^([a-f0-9]{16,64})(?:\.js)?$/;
 const PLUGIN_STORAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const MANAGED_BACKEND_HASH_PATTERN = /^[a-f0-9]{64}$/;
+
+type BackendIdentity =
+  | { managed: true; relativeEntry: string }
+  | { managed: false; resolvedPath: string };
+
+function tryNormalizeGitRepo(raw: string): string | null {
+  try {
+    return parseGitSource(raw).repoUrl;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRepoRelativePath(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+|\/+$/g, '');
+  return cleaned || null;
+}
 
 export interface PluginAssetRecord {
   hash: string;
@@ -56,6 +76,7 @@ export class DataStore {
   private authFile: AuthFile | null = null;
   private stateQueue: Promise<void> = Promise.resolve();
   private authQueue: Promise<void> = Promise.resolve();
+  private secretsQueue: Promise<void> = Promise.resolve();
   onStateChange?: () => void;
 
   constructor(dataDir: string, version: string, now: () => number = Date.now) {
@@ -318,31 +339,161 @@ export class DataStore {
 
   async readPluginSecrets(id: string): Promise<PluginConfig> {
     if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
-    const file = path.join(this.pluginSecretsDir, `${id}.json`);
-    try {
-      const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
-      if (!isPlainObject(raw) || raw.version !== 1 || typeof raw.owner !== 'string' || !isPlainObject(raw.secrets)) throw new Error('插件敏感配置文件格式无效');
-      if (raw.owner !== this.secretOwner(id)) return {};
-      return raw.secrets as PluginConfig;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-      throw error;
-    }
+    return this.enqueueSecrets(async () => {
+      const entry = this.state.plugins.find(plugin => plugin.id === id);
+      if (!entry) return {};
+      const file = path.join(this.pluginSecretsDir, `${id}.json`);
+      try {
+        const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
+        if (!isPlainObject(raw) || raw.version !== 1 || typeof raw.owner !== 'string' || !isPlainObject(raw.secrets)) {
+          throw new Error('插件敏感配置文件格式无效');
+        }
+        const expectedOwner = this.secretOwnerForEntry(entry);
+        if (raw.owner === expectedOwner) return raw.secrets as PluginConfig;
+        if (this.matchesLegacySecretOwner(raw.owner, entry)) {
+          // 老版本升级后首次读取时将旧格式 owner 平滑迁移为稳定归属标识。
+          await writeFileAtomic(
+            file,
+            JSON.stringify({ version: 1, owner: expectedOwner, secrets: raw.secrets }, null, 2),
+            0o600,
+          ).catch(() => undefined);
+          return raw.secrets as PluginConfig;
+        }
+        return {};
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+        throw error;
+      }
+    });
   }
 
   async writePluginSecrets(id: string, secrets: PluginConfig): Promise<void> {
     if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
-    await writeFileAtomic(path.join(this.pluginSecretsDir, `${id}.json`), JSON.stringify({ version: 1, owner: this.secretOwner(id), secrets }, null, 2), 0o600);
+    await this.enqueueSecrets(async () => {
+      await writeFileAtomic(
+        path.join(this.pluginSecretsDir, `${id}.json`),
+        JSON.stringify({ version: 1, owner: this.secretOwner(id), secrets }, null, 2),
+        0o600,
+      );
+    });
+  }
+
+  private normalizeBackendIdentity(backend: string | undefined): BackendIdentity | null {
+    if (typeof backend !== 'string' || !backend.trim()) return null;
+    const baseDir = path.resolve(this.backendPluginsDir);
+    const resolved = path.resolve(backend);
+    const relative = path.relative(baseDir, resolved);
+    if (relative && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`)) {
+      const segments = relative.split(path.sep).filter(Boolean);
+      if (
+        segments.length >= 2 &&
+        MANAGED_BACKEND_HASH_PATTERN.test(segments[0]!) &&
+        segments.slice(1).every(seg => seg !== '.' && seg !== '..')
+      ) {
+        return { managed: true, relativeEntry: segments.slice(1).join('/') };
+      }
+    }
+    return { managed: false, resolvedPath: resolved };
+  }
+
+  private secretOwnerForEntry(entry: PluginEntry | undefined): string {
+    if (!entry) return JSON.stringify([null, null]);
+    const backendId = this.normalizeBackendIdentity(entry.backend);
+    const unmanagedBackend = backendId && !backendId.managed ? backendId.resolvedPath : null;
+
+    if (entry.origin?.kind === 'git' && entry.origin.repo) {
+      const repo =
+        tryNormalizeGitRepo(entry.origin.repo) ??
+        entry.origin.repo.trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+      const pluginPath =
+        normalizeRepoRelativePath(entry.origin.path) ??
+        (backendId?.managed ? backendId.relativeEntry : null);
+      return JSON.stringify(['v2', 'git', repo, pluginPath, unmanagedBackend]);
+    }
+
+    if (entry.origin?.kind === 'upload' || (!entry.origin && entry.source.startsWith('upload:'))) {
+      return JSON.stringify(['v2', 'upload', entry.id, unmanagedBackend]);
+    }
+
+    const backendKey = backendId
+      ? backendId.managed
+        ? `managed:${backendId.relativeEntry}`
+        : backendId.resolvedPath
+      : null;
+
+    if (entry.origin?.kind === 'builtin' || entry.source === 'builtin') {
+      return JSON.stringify(['v2', 'builtin', backendKey]);
+    }
+
+    if (entry.origin?.kind === 'url') {
+      return JSON.stringify(['v2', 'url', entry.origin.source || entry.source, backendKey]);
+    }
+
+    return JSON.stringify(['v2', 'source', entry.source, backendKey]);
+  }
+
+  private matchesLegacySecretOwner(rawOwner: string, entry: PluginEntry): boolean {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawOwner);
+    } catch {
+      return false;
+    }
+    if (!Array.isArray(parsed) || parsed.length !== 2) return false;
+    const [oldSource, oldBackend] = parsed;
+    if (typeof oldSource !== 'string') return false;
+    if (oldBackend !== null && typeof oldBackend !== 'string') return false;
+
+    const oldBackendId = typeof oldBackend === 'string' ? this.normalizeBackendIdentity(oldBackend) : null;
+    const curBackendId = this.normalizeBackendIdentity(entry.backend);
+
+    const sameBackendIdentity = (allowDifferentManagedRel = false): boolean => {
+      if (!curBackendId) return !oldBackendId;
+      if (curBackendId.managed) {
+        return (
+          oldBackendId?.managed === true &&
+          (allowDifferentManagedRel || oldBackendId.relativeEntry === curBackendId.relativeEntry)
+        );
+      }
+      return (
+        oldBackendId !== null &&
+        !oldBackendId.managed &&
+        oldBackendId.resolvedPath === curBackendId.resolvedPath
+      );
+    };
+
+    if (entry.origin?.kind === 'git' && entry.origin.repo) {
+      const curRepo = tryNormalizeGitRepo(entry.origin.repo);
+      const oldRepo = tryNormalizeGitRepo(oldSource);
+      const sourceMatches = curRepo !== null ? oldRepo === curRepo : oldSource === entry.source;
+      return sourceMatches && sameBackendIdentity(false);
+    }
+
+    if (entry.origin?.kind === 'upload' || (!entry.origin && entry.source.startsWith('upload:'))) {
+      return oldSource.startsWith('upload:') && sameBackendIdentity(true);
+    }
+
+    if (entry.origin?.kind === 'builtin' || entry.source === 'builtin') {
+      return oldSource === 'builtin' && sameBackendIdentity(false);
+    }
+
+    if (entry.origin?.kind === 'url') {
+      return oldSource === (entry.origin.source || entry.source) && sameBackendIdentity(false);
+    }
+
+    return oldSource === entry.source && sameBackendIdentity(false);
   }
 
   private secretOwner(id: string): string {
     const entry = this.state.plugins.find(plugin => plugin.id === id);
-    return JSON.stringify([entry?.source ?? null, entry?.backend ?? null]);
+    return this.secretOwnerForEntry(entry);
   }
 
   async deletePluginSecrets(id: string): Promise<void> {
     if (!PLUGIN_STORAGE_ID_PATTERN.test(id)) throw new Error('非法插件 ID');
-    await rm(path.join(this.pluginSecretsDir, `${id}.json`), { force: true });
+    await this.enqueueSecrets(async () => {
+      await rm(path.join(this.pluginSecretsDir, `${id}.json`), { force: true });
+    });
   }
 
   /** 完整写盘并计算摘要后再发布内容寻址的镜像入口。 */
@@ -472,6 +623,15 @@ export class DataStore {
   private enqueueAuth<T>(task: () => Promise<T>): Promise<T> {
     const result = this.authQueue.then(task);
     this.authQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private enqueueSecrets<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.secretsQueue.then(task);
+    this.secretsQueue = result.then(
       () => undefined,
       () => undefined,
     );
