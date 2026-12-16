@@ -118,6 +118,40 @@ function ensureMountElement(
   return element;
 }
 
+// 系统层的 CSS 无法穿过 Shadow DOM，只把可见的自定义模态框状态同步到层节点。
+// 原生 showModal() 已由浏览器放在顶层，无需额外处理。
+function observePluginModal(layer: HTMLElement, container: HTMLElement): () => void {
+  const mobile = layer.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px), (pointer: coarse)');
+  const selector = '[aria-modal="true"]:is([role="dialog"], [role="alertdialog"], dialog[open])';
+  function syncModal(): void {
+    const visible = Array.from(container.querySelectorAll(selector)).some((dialog) =>
+      !dialog.closest('[hidden], [aria-hidden="true"]') &&
+      (dialog.checkVisibility?.({ visibilityProperty: true }) ?? dialog.getClientRects().length > 0),
+    );
+    layer.toggleAttribute('data-sp-modal-open', visible);
+  }
+  const observer = new MutationObserver(syncModal);
+  function syncViewport(): void {
+    if (!mobile?.matches) {
+      observer.disconnect();
+      layer.removeAttribute('data-sp-modal-open');
+      return;
+    }
+    observer.observe(container, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['hidden', 'aria-hidden', 'aria-modal', 'role', 'open', 'class', 'style'],
+    });
+    syncModal();
+  }
+  mobile?.addEventListener('change', syncViewport);
+  syncViewport();
+  return () => {
+    mobile?.removeEventListener('change', syncViewport);
+    observer.disconnect();
+  };
+}
+
 /** 单个插件层：层 div + ShadowRoot + 挂载容器 + 错误卡片宿主。 */
 export class PluginLayerView {
   readonly id: string;
@@ -126,6 +160,7 @@ export class PluginLayerView {
   readonly container: HTMLElement;
   readonly errorHost: HTMLElement;
   private readonly styleElement: HTMLStyleElement;
+  private readonly stopObservingModal: () => void;
 
   constructor(stack: HTMLElement, id: string) {
     const documentImpl = stack.ownerDocument;
@@ -147,6 +182,7 @@ export class PluginLayerView {
     this.container = documentImpl.createElement('div');
     this.container.className = 'sp-container';
     this.shadow.appendChild(this.container);
+    this.stopObservingModal = observePluginModal(this.layer, this.container);
 
     this.errorHost = documentImpl.createElement('div');
     this.errorHost.className = 'sp-error-host';
@@ -228,6 +264,7 @@ export class PluginLayerView {
   }
 
   dispose(): void {
+    this.stopObservingModal();
     this.layer.remove();
   }
 }

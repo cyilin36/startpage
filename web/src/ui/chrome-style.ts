@@ -347,6 +347,11 @@ export const CHROME_STYLE = `
   box-shadow: 0 0 0 2px var(--sp-surface);
 }
 
+/* 保留工具栏占位宽度，同时让弹窗接收原按钮位置的触摸。 */
+body:has(.sp-plugin-layer[data-sp-modal-open]) .sp-fab-bar {
+  visibility: hidden;
+}
+
 @media (max-width: 760px) {
   .sp-fab-bar {
     right: max(14px, env(safe-area-inset-right, 0px));
