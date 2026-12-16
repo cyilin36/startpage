@@ -4,7 +4,7 @@
  * 结构（见 docs/architecture.md 第 4 节）：
  *
  *   #app
- *   ├─ #sp-plugin-stack        固定铺满视口，承载插件层（pointer-events:none）
+ *   ├─ #sp-plugin-stack        承载全屏插件层，不创建堆叠上下文
  *   │   ├─ [层 0] z-index = 100 + 0，内部 attachShadow
  *   │   └─ [层 1] z-index = 100 + 1
  *   ├─ #sp-system-layer        z-index = SYSTEM_LAYER_Z_INDEX（系统层界面自行定位 fixed 层）
@@ -15,6 +15,7 @@
  */
 import { SYSTEM_LAYER_Z_INDEX } from '@shared';
 import type { WorkAreaSpec } from '@shared';
+import { setModalOpen } from './modal-stack';
 import { pluginZIndex, resolveWorkAreaStyle, type WorkAreaStyle } from './work-area';
 
 export const PLUGIN_STACK_ID = 'sp-plugin-stack';
@@ -118,37 +119,24 @@ function ensureMountElement(
   return element;
 }
 
-// 系统层的 CSS 无法穿过 Shadow DOM，只把可见的自定义模态框状态同步到层节点。
-// 原生 showModal() 已由浏览器放在顶层，无需额外处理。
+// 原生 showModal() 由浏览器放在顶层。自定义模态框按可见状态加入统一的弹窗栈。
 function observePluginModal(layer: HTMLElement, container: HTMLElement): () => void {
-  const mobile = layer.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px), (pointer: coarse)');
-  const selector = '[aria-modal="true"]:is([role="dialog"], [role="alertdialog"], dialog[open])';
-  function syncModal(): void {
+  const selector = '[aria-modal="true"]';
+  const observer = new MutationObserver(() => {
     const visible = Array.from(container.querySelectorAll(selector)).some((dialog) =>
       !dialog.closest('[hidden], [aria-hidden="true"]') &&
       (dialog.checkVisibility?.({ visibilityProperty: true }) ?? dialog.getClientRects().length > 0),
     );
-    layer.toggleAttribute('data-sp-modal-open', visible);
-  }
-  const observer = new MutationObserver(syncModal);
-  function syncViewport(): void {
-    if (!mobile?.matches) {
-      observer.disconnect();
-      layer.removeAttribute('data-sp-modal-open');
-      return;
-    }
-    observer.observe(container, {
-      subtree: true,
-      childList: true,
-      attributeFilter: ['hidden', 'aria-hidden', 'aria-modal', 'role', 'open', 'class', 'style'],
-    });
-    syncModal();
-  }
-  mobile?.addEventListener('change', syncViewport);
-  syncViewport();
+    setModalOpen(layer, visible);
+  });
+  observer.observe(container, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ['hidden', 'aria-hidden', 'aria-modal', 'open', 'class', 'style'],
+  });
   return () => {
-    mobile?.removeEventListener('change', syncViewport);
     observer.disconnect();
+    setModalOpen(layer, false);
   };
 }
 
@@ -189,12 +177,13 @@ export class PluginLayerView {
     this.errorHost.hidden = true;
     this.shadow.appendChild(this.errorHost);
 
+    this.setOrder(0);
     stack.appendChild(this.layer);
   }
 
   /** 设置层级：z-index = PLUGIN_LAYER_Z_BASE + 列表序号。 */
   setOrder(order: number): void {
-    this.layer.style.zIndex = String(pluginZIndex(order));
+    this.layer.style.zIndex = `var(--sp-modal-z, ${pluginZIndex(order)})`;
   }
 
   /** 按 `workArea` 应用容器样式；未声明时铺满整层。 */
@@ -282,10 +271,8 @@ export class LayerStack {
     this.documentImpl = root.ownerDocument;
 
     this.pluginStack = ensureMountElement(this.documentImpl, root, PLUGIN_STACK_ID, {
-      position: 'fixed',
-      inset: '0',
-      pointerEvents: 'none',
-      zIndex: '0',
+      // 不建立独立堆叠上下文，使各插件弹窗可以和系统设置按打开顺序排列。
+      display: 'contents',
     });
 
     this.systemLayer = ensureMountElement(this.documentImpl, root, SYSTEM_LAYER_ID, {

@@ -1,6 +1,6 @@
 /**
  * 系统层界面契约：核心运行时通过此接口挂载设置界面。
- * 系统层独立于插件列表，固定在最上层，不声明任何插件标识。
+ * 系统层独立于插件列表，不声明任何插件标识。
  */
 import type { StartpageHost } from './host';
 import type { OpenSettingsOptions, SettingsPanelId } from './types';

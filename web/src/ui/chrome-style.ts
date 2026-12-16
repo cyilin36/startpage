@@ -325,12 +325,6 @@ export const CHROME_STYLE = `
   outline-offset: 3px;
 }
 
-.sp-root.sp-open .sp-fab-bar,
-.sp-root.sp-open .sp-fab {
-  opacity: 0;
-  pointer-events: none;
-}
-
 .sp-fab-icon {
   display: block;
   pointer-events: none;
@@ -348,7 +342,7 @@ export const CHROME_STYLE = `
 }
 
 /* 保留工具栏占位宽度，同时让弹窗接收原按钮位置的触摸。 */
-body:has(.sp-plugin-layer[data-sp-modal-open]) .sp-fab-bar {
+body:has([data-sp-modal-open]) .sp-fab-bar {
   visibility: hidden;
 }
 

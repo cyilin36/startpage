@@ -77,7 +77,7 @@ export function createAboutPanel(ctx: UiContext): Panel {
     el(
       'p',
       'sp-hint',
-      '系统层始终位于插件之上，提供设置、冲突提示与异常恢复通道；插件功能由各插件自行实现。',
+      '系统层提供设置、冲突提示与异常恢复通道。插件功能由各插件自行实现。',
     ),
   );
 

@@ -7,7 +7,7 @@ import { CHROME_STYLE } from './chrome-style';
 export function mountSettingsChrome({ host }: SystemLayerDeps) {
   const root = el('div', 'sp-root');
   root.dataset.spRoot = '';
-  root.style.zIndex = String(SYSTEM_LAYER_Z_INDEX);
+  root.style.zIndex = `var(--sp-modal-z, ${SYSTEM_LAYER_Z_INDEX})`;
 
   const bar = el('div', 'sp-fab-bar');
   const pluginBar = el('div', 'sp-fab-plugins');

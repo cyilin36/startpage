@@ -5,6 +5,7 @@
  * `host.openSettings` / `host.closeSettings`。系统层只依赖 `StartpageHost` 门面，
  * 不直接访问服务端接口，也不参与插件叠放与冲突检测。
  */
+import { setModalOpen } from '../core/modal-stack';
 import { mountSettingsChrome } from './settings-chrome';
 import type { OpenSettingsOptions, SettingsPanelId, SystemLayerDeps, SystemLayerHandle } from '@shared';
 import { createConfirmController } from './confirm';
@@ -193,9 +194,10 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     }
   }
 
-  function onDocumentKeydown(event: KeyboardEvent): void {
-    if (!isOpen || destroyed) return;
+  function onEscape(event: KeyboardEvent): void {
+    if (!isOpen || destroyed || root.inert) return;
     if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.stopPropagation();
     if (confirm?.isOpen) {
       event.preventDefault();
       confirm.cancel();
@@ -225,6 +227,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-labelledby', `sp-dialog-title-${mountId}`);
     dialog.addEventListener('keydown', onDialogKeydown);
+    dialog.addEventListener('keydown', onEscape);
 
     const header = el('div', 'sp-dialog-head');
     const title = el('h2', 'sp-dialog-title', '设置');
@@ -276,7 +279,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     overlay.append(backdrop, dialog);
     root.appendChild(overlay);
 
-    document.addEventListener('keydown', onDocumentKeydown);
+    document.addEventListener('keydown', onEscape);
     window.addEventListener('pagehide', closeModal);
   }
 
@@ -292,7 +295,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
       previousOverflow = document.documentElement.style.overflow;
       document.documentElement.style.overflow = 'hidden';
       overlay.hidden = false;
-      root.classList.add('sp-open');
+      setModalOpen(root, true);
       fab.setAttribute('aria-expanded', 'true');
       isOpen = true;
     }
@@ -306,7 +309,7 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     confirm?.cancel();
     panels.get(activePanelId)?.deactivate?.();
     if (overlay) overlay.hidden = true;
-    root.classList.remove('sp-open');
+    setModalOpen(root, false);
     fab.setAttribute('aria-expanded', 'false');
     if (previousOverflow !== null) {
       document.documentElement.style.overflow = previousOverflow;
@@ -322,12 +325,13 @@ export function mountSettingsDialog(deps: SystemLayerDeps, { root, fab }: Return
     if (destroyed) return;
     destroyed = true;
     unsubscribe();
-    document.removeEventListener('keydown', onDocumentKeydown);
+    document.removeEventListener('keydown', onEscape);
     window.removeEventListener('pagehide', closeModal);
     for (const panel of panels.values()) panel.destroy?.();
     panels.clear();
     confirm?.destroy();
     toasts.destroy();
+    setModalOpen(root, false);
     overlay?.remove();
     toastsContainer.remove();
     if (isOpen) {

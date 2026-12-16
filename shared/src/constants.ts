@@ -5,7 +5,7 @@
 import type { BaseIdentifier } from './types';
 
 export const APP_NAME = '起始页';
-export const APP_VERSION = '1.3.7';
+export const APP_VERSION = '1.3.8';
 
 /** 服务端 API 前缀。 */
 export const API_PREFIX = '/api';
@@ -105,7 +105,7 @@ export const SAFE_MODE_STORAGE_KEY = 'startpage.safe-mode';
 /** 本地会话环境覆盖键。 */
 export const ENV_OVERRIDE_STORAGE_KEY = 'startpage.env-override';
 
-/** 系统层层级：始终位于插件之上，任何插件不得覆盖。 */
+/** 系统层基础层级，模态框按打开顺序排列。 */
 export const SYSTEM_LAYER_Z_INDEX = 2147483000;
 /** 插件层基础层级，实际值为 BASE + 序号。 */
 export const PLUGIN_LAYER_Z_BASE = 100;
